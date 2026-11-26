@@ -1,0 +1,22 @@
+# Compiled class files & Maven build folder
+target/
+!.mvn/wrapper/maven-wrapper.jar
+
+# IDE configuration files
+.idea/
+*.iml
+.vscode/
+.antigravity/
+.settings/
+.classpath
+.project
+
+# OS & Logs
+.DS_Store
+Thumbs.db
+*.log
+*.hprof
+
+# Environment variables
+.env
+application-local.yml

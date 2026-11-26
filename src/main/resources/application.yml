@@ -1,0 +1,51 @@
+server:
+  port: 8080
+  shutdown: graceful
+
+spring:
+  application:
+    name: enterprise-order-portal
+
+  # 1. Cấu hình MySQL 8.0 (Khớp với container portal-mysql)
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3306/order_portal_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Ho_Chi_Minh&rewriteBatchedStatements=true
+    username: root
+    password: rootpassword
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      pool-name: OrderPortalHikariPool
+      maximum-pool-size: 10
+      minimum-idle: 5
+      connection-timeout: 20000
+
+  # 2. Cấu hình JPA / Hibernate
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+        jdbc:
+          batch_size: 50
+          time_zone: Asia/Ho_Chi_Minh
+
+  # 3. Cấu hình MongoDB 7.0 (Spring Boot 4.x dùng spring.mongodb.uri)
+  mongodb:
+    uri: mongodb://admin:adminpassword@127.0.0.1:27017/order_portal_logs?authSource=admin
+
+  data:
+    mongodb:
+      auto-index-creation: true
+
+    # 4. Cấu hình Redis 7.2 (Khớp với container portal-redis)
+    redis:
+      host: 127.0.0.1
+      port: 6379
+      timeout: 3000ms
+
+logging:
+  level:
+    com.enterprise.portal: DEBUG
+    org.hibernate.SQL: DEBUG
