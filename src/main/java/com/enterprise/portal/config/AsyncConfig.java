@@ -1,9 +1,17 @@
 package com.enterprise.portal.config;
 
+import com.enterprise.portal.entity.mongo.OrderAuditLog;
+import com.enterprise.portal.entity.mysql.OrderStatus;
 import com.enterprise.portal.event.OrderAuditWriter;
 import com.enterprise.portal.event.OrderNotificationSender;
+import com.enterprise.portal.service.report.DashboardDataProvider;
+import com.enterprise.portal.service.report.OrderSummaryReport;
 import jakarta.annotation.PreDestroy;
+import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
@@ -13,6 +21,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -96,6 +105,32 @@ public class AsyncConfig {
                 event.orderId(), event.orderCode(), event.customerId(), event.traceId());
     }
 
+    @Bean
+    @ConditionalOnMissingBean(DashboardDataProvider.class)
+    public DashboardDataProvider defaultDashboardDataProvider() {
+        return new DashboardDataProvider() {
+            @Override
+            public OrderSummaryReport loadMysqlOrderSummary(int topN) {
+                return new OrderSummaryReport(
+                        0L,
+                        BigDecimal.ZERO,
+                        Collections.unmodifiableMap(new EnumMap<>(OrderStatus.class)),
+                        Collections.unmodifiableMap(new EnumMap<>(OrderStatus.class)),
+                        List.of());
+            }
+
+            @Override
+            public List<OrderAuditLog> loadRecentMongoAuditLogs(int limit) {
+                return List.of();
+            }
+
+            @Override
+            public Map<String, Long> loadRedisCounters() {
+                return Map.of();
+            }
+        };
+    }
+
     /**
      * Builds a bounded {@link ThreadPoolExecutor} with named worker threads and an explicit rejection policy.
      */
@@ -153,6 +188,21 @@ public class AsyncConfig {
         if (task == null) {
             throw new IllegalArgumentException("task must not be null");
         }
+        Supplier<Void> wrapped = wrapSupplierWithMdc(() -> {
+            task.run();
+            return null;
+        });
+        return wrapped::get;
+    }
+
+    /**
+     * Wraps a {@link Supplier} so SLF4J MDC context from the submitting thread is propagated to the
+     * worker thread and restored reliably after execution.
+     */
+    public static <T> Supplier<T> wrapSupplierWithMdc(Supplier<T> supplier) {
+        if (supplier == null) {
+            throw new IllegalArgumentException("supplier must not be null");
+        }
         // Chụp MDC ngay trên luồng gọi trước khi đẩy task sang worker thread
         Map<String, String> callerContext = MDC.getCopyOfContextMap();
         return () -> {
@@ -163,7 +213,7 @@ public class AsyncConfig {
                 MDC.clear();
             }
             try {
-                task.run();
+                return supplier.get();
             } finally {
                 // Khôi phục previousContext để không xóa nhầm traceId nếu CallerRunsPolicy chạy trên chính HTTP thread
                 if (previousContext != null) {
