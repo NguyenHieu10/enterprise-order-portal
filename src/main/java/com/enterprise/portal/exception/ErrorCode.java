@@ -1,0 +1,59 @@
+package com.enterprise.portal.exception;
+
+import org.springframework.http.HttpStatus;
+
+/**
+ * Standard business and technical error codes returned across all REST APIs.
+ */
+public enum ErrorCode {
+
+    // 400 Bad Request
+    VALIDATION_ERROR(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Request validation failed"),
+    INVALID_REQUEST_BODY(HttpStatus.BAD_REQUEST, "INVALID_REQUEST_BODY", "Malformed JSON request body"),
+    INVALID_ORDER_STATUS_TRANSITION(
+            HttpStatus.BAD_REQUEST, "INVALID_ORDER_STATUS_TRANSITION", "Invalid order status transition"),
+
+    // 401 / 403 Security
+    UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Authentication is required"),
+    FORBIDDEN(HttpStatus.FORBIDDEN, "FORBIDDEN", "Access is denied"),
+
+    // 404 Not Found
+    RESOURCE_NOT_FOUND(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "Requested resource was not found"),
+    PRODUCT_NOT_FOUND(HttpStatus.NOT_FOUND, "PRODUCT_NOT_FOUND", "Product was not found"),
+    ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "Order was not found"),
+
+    // 409 Conflict
+    DUPLICATE_SKU(HttpStatus.CONFLICT, "DUPLICATE_SKU", "Product SKU already exists"),
+    INSUFFICIENT_STOCK(HttpStatus.CONFLICT, "INSUFFICIENT_STOCK", "Insufficient product stock"),
+    DUPLICATE_IDEMPOTENCY_KEY(
+            HttpStatus.CONFLICT, "DUPLICATE_IDEMPOTENCY_KEY", "Request with this Idempotency-Key is already processed"),
+
+    // 429 Too Many Requests
+    RATE_LIMIT_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMIT_EXCEEDED", "Too many requests, please retry later"),
+
+    // 500 Internal Server Error
+    INTERNAL_SERVER_ERROR(
+            HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_SERVER_ERROR", "An unexpected internal error occurred");
+
+    private final HttpStatus httpStatus;
+    private final String code;
+    private final String defaultMessage;
+
+    ErrorCode(HttpStatus httpStatus, String code, String defaultMessage) {
+        this.httpStatus = httpStatus;
+        this.code = code;
+        this.defaultMessage = defaultMessage;
+    }
+
+    public HttpStatus getHttpStatus() {
+        return httpStatus;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    public String getDefaultMessage() {
+        return defaultMessage;
+    }
+}
