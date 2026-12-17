@@ -1,0 +1,82 @@
+package com.enterprise.portal.controller.api;
+
+import com.enterprise.portal.aop.LogExecutionTime;
+import com.enterprise.portal.aop.RateLimit;
+import com.enterprise.portal.dto.request.AdjustStockRequest;
+import com.enterprise.portal.dto.request.CreateProductRequest;
+import com.enterprise.portal.dto.request.ProductSearchRequest;
+import com.enterprise.portal.dto.request.UpdateProductRequest;
+import com.enterprise.portal.dto.response.ApiResponse;
+import com.enterprise.portal.dto.response.PageResponse;
+import com.enterprise.portal.dto.response.ProductResponse;
+import com.enterprise.portal.service.ProductService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * REST endpoints for catalog product management, search, and stock adjustments.
+ */
+@RestController
+@RequestMapping("/api/v1/products")
+@RequiredArgsConstructor
+public class ProductController {
+
+    private final ProductService productService;
+
+    @GetMapping
+    @RateLimit(maxRequests = 60, windowSeconds = 60, key = "products.list", keyBy = RateLimit.KeyStrategy.IP)
+    @LogExecutionTime(warnThresholdMs = 300, operation = "products.search")
+    public ApiResponse<PageResponse<ProductResponse>> searchProducts(@Valid @ModelAttribute ProductSearchRequest request) {
+        return ApiResponse.ok(productService.search(request));
+    }
+
+    @GetMapping("/{id}")
+    @LogExecutionTime(warnThresholdMs = 200, operation = "products.detail")
+    public ApiResponse<ProductResponse> getProduct(@PathVariable Long id) {
+        return ApiResponse.ok(productService.getById(id));
+    }
+
+    @PostMapping
+    @RateLimit(maxRequests = 20, windowSeconds = 60, key = "products.create", keyBy = RateLimit.KeyStrategy.USER_OR_IP)
+    @LogExecutionTime(warnThresholdMs = 300, operation = "products.create")
+    public ResponseEntity<ApiResponse<ProductResponse>> createProduct(@Valid @RequestBody CreateProductRequest request) {
+        ProductResponse created = productService.create(request);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok(created, "Product created successfully"));
+    }
+
+    @PutMapping("/{id}")
+    @LogExecutionTime(warnThresholdMs = 300, operation = "products.update")
+    public ApiResponse<ProductResponse> updateProduct(
+            @PathVariable Long id,
+            @Valid @RequestBody UpdateProductRequest request) {
+        return ApiResponse.ok(productService.update(id, request), "Product updated successfully");
+    }
+
+    @PatchMapping("/{id}/stock")
+    @RateLimit(maxRequests = 30, windowSeconds = 60, key = "products.adjustStock", keyBy = RateLimit.KeyStrategy.USER_OR_IP)
+    @LogExecutionTime(warnThresholdMs = 300, operation = "products.adjustStock")
+    public ApiResponse<ProductResponse> adjustStock(
+            @PathVariable Long id,
+            @Valid @RequestBody AdjustStockRequest request) {
+        return ApiResponse.ok(productService.adjustStock(id, request), "Product stock adjusted successfully");
+    }
+
+    @DeleteMapping("/{id}")
+    @LogExecutionTime(warnThresholdMs = 300, operation = "products.discontinue")
+    public ApiResponse<ProductResponse> discontinueProduct(@PathVariable Long id) {
+        return ApiResponse.ok(productService.discontinue(id), "Product discontinued successfully");
+    }
+}

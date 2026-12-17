@@ -1,0 +1,45 @@
+package com.enterprise.portal.repository.mysql;
+
+import com.enterprise.portal.entity.mysql.Product;
+import com.enterprise.portal.entity.mysql.ProductStatus;
+import java.time.LocalDateTime;
+import java.util.Optional;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+/**
+ * Spring Data JPA repository for transactional {@link Product} records in MySQL.
+ */
+public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpecificationExecutor<Product> {
+
+    boolean existsBySku(String sku);
+
+    Optional<Product> findBySku(String sku);
+
+    // Đặt p.status trước p.stock vì MySQL đánh giá UPDATE SET từ trái sang phải (vế sau đọc giá trị đã sửa ở vế trước)
+    // clearAutomatically xóa stale entity khỏi Persistence Context sau câu UPDATE trực tiếp
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Product p
+               SET p.status = CASE
+                       WHEN p.status = :discontinued THEN p.status
+                       WHEN (p.stock + :delta) = 0 THEN :outOfStock
+                       ELSE :active
+                   END,
+                   p.stock = p.stock + :delta,
+                   p.version = p.version + 1,
+                   p.updatedAt = :updatedAt
+             WHERE p.id = :id
+               AND (p.stock + :delta) >= 0
+            """)
+    int adjustStockAtomically(
+            @Param("id") Long id,
+            @Param("delta") int delta,
+            @Param("active") ProductStatus active,
+            @Param("outOfStock") ProductStatus outOfStock,
+            @Param("discontinued") ProductStatus discontinued,
+            @Param("updatedAt") LocalDateTime updatedAt);
+}
