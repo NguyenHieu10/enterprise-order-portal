@@ -1,0 +1,26 @@
+package com.enterprise.portal.repository.mysql;
+
+import com.enterprise.portal.entity.mysql.Order;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+/**
+ * Spring Data JPA repository for transactional {@link Order} aggregates in MySQL.
+ */
+public interface OrderRepository extends JpaRepository<Order, Long>, OrderRepositoryCustom {
+
+    // Dùng LEFT JOIN FETCH để nạp đủ Order + OrderItem trong 1 câu SQL và giữ cả đơn hàng có 0 item
+    @Query("SELECT o FROM Order o LEFT JOIN FETCH o.orderItems WHERE o.id = :id")
+    Optional<Order> findWithItemsById(@Param("id") Long id);
+
+    @EntityGraph(attributePaths = "orderItems")
+    Optional<Order> findByOrderCode(String orderCode);
+
+    // Bước 2 của Two-Step Pagination: chỉ fetch collection cho đúng các ID đã cắt trang ở Bước 1
+    @Query("SELECT DISTINCT o FROM Order o LEFT JOIN FETCH o.orderItems WHERE o.id IN :ids")
+    List<Order> findAllWithItemsByIds(@Param("ids") List<Long> ids);
+}
