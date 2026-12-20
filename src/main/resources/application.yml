@@ -36,6 +36,9 @@ spring:
         jdbc:
           batch_size: 50
           time_zone: Asia/Ho_Chi_Minh
+        order_inserts: true
+        order_updates: true
+        batch_versioned_data: true
 
   # 4. Cấu hình MongoDB 7.0 (Spring Boot 4.x dùng spring.mongodb.uri)
   mongodb:

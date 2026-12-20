@@ -1,9 +1,14 @@
 package com.enterprise.portal.repository.mysql;
 
+import com.enterprise.portal.dto.response.ProductCatalogProjection;
 import com.enterprise.portal.entity.mysql.Product;
 import com.enterprise.portal.entity.mysql.ProductStatus;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.Optional;
+import java.util.Set;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Modifying;
@@ -42,4 +47,20 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
             @Param("outOfStock") ProductStatus outOfStock,
             @Param("discontinued") ProductStatus discontinued,
             @Param("updatedAt") LocalDateTime updatedAt);
+
+    @Query("SELECT p.sku FROM Product p WHERE p.sku IN :skus")
+    Set<String> findExistingSkus(@Param("skus") Collection<String> skus);
+
+    @Query("""
+            SELECT new com.enterprise.portal.dto.response.ProductCatalogProjection(
+                p.id, p.sku, p.name, p.category, p.price, p.stock, p.status)
+              FROM Product p
+             WHERE p.category = :category
+               AND p.status = :status
+             ORDER BY p.price ASC, p.id ASC
+            """)
+    Page<ProductCatalogProjection> findCatalogProjectionByCategoryAndStatus(
+            @Param("category") String category,
+            @Param("status") ProductStatus status,
+            Pageable pageable);
 }

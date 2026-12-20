@@ -1,6 +1,8 @@
 package com.enterprise.portal.repository.mysql;
 
+import com.enterprise.portal.dto.response.OrderStatusSummaryProjection;
 import com.enterprise.portal.entity.mysql.Order;
+import com.enterprise.portal.entity.mysql.OrderStatus;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -23,4 +25,14 @@ public interface OrderRepository extends JpaRepository<Order, Long>, OrderReposi
     // Bước 2 của Two-Step Pagination: chỉ fetch collection cho đúng các ID đã cắt trang ở Bước 1
     @Query("SELECT DISTINCT o FROM Order o LEFT JOIN FETCH o.orderItems WHERE o.id IN :ids")
     List<Order> findAllWithItemsByIds(@Param("ids") List<Long> ids);
+
+    @Query("""
+            SELECT new com.enterprise.portal.dto.response.OrderStatusSummaryProjection(
+                o.status, COUNT(o.id), COALESCE(SUM(o.totalAmount), 0))
+              FROM Order o
+             WHERE o.status <> :excludedStatus
+             GROUP BY o.status
+             ORDER BY o.status ASC
+            """)
+    List<OrderStatusSummaryProjection> summarizeOrdersByStatus(@Param("excludedStatus") OrderStatus excludedStatus);
 }
