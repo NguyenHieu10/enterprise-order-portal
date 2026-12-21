@@ -15,7 +15,10 @@ public enum ErrorCode {
 
     // 401 / 403 Security
     UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Authentication is required"),
+    INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Invalid username or password"),
+    INVALID_TOKEN(HttpStatus.UNAUTHORIZED, "INVALID_TOKEN", "Invalid or expired authentication token"),
     FORBIDDEN(HttpStatus.FORBIDDEN, "FORBIDDEN", "Access is denied"),
+    ACCOUNT_DISABLED(HttpStatus.FORBIDDEN, "ACCOUNT_DISABLED", "User account is not active"),
 
     // 404 Not Found
     RESOURCE_NOT_FOUND(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "Requested resource was not found"),
@@ -23,6 +26,7 @@ public enum ErrorCode {
     ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "Order was not found"),
 
     // 409 Conflict
+    DUPLICATE_USERNAME(HttpStatus.CONFLICT, "DUPLICATE_USERNAME", "Username already exists"),
     DUPLICATE_SKU(HttpStatus.CONFLICT, "DUPLICATE_SKU", "Product SKU already exists"),
     INSUFFICIENT_STOCK(HttpStatus.CONFLICT, "INSUFFICIENT_STOCK", "Insufficient product stock"),
     DUPLICATE_IDEMPOTENCY_KEY(
