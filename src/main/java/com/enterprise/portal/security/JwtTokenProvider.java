@@ -158,6 +158,13 @@ public class JwtTokenProvider {
     }
 
     /**
+     * Returns configured access token lifetime with millisecond precision for Redis TTL storage.
+     */
+    public Duration getAccessTokenTtl() {
+        return Duration.ofMillis(jwtProperties.accessTokenExpirationMs());
+    }
+
+    /**
      * Returns configured refresh token lifetime with millisecond precision for Redis TTL storage.
      */
     public Duration getRefreshTokenTtl() {
@@ -186,10 +193,12 @@ public class JwtTokenProvider {
             Long userId = userIdNumber.longValue();
             String username = claims.getSubject();
             String tokenId = claims.getId();
+            Date issuedAt = claims.getIssuedAt();
             Date expiration = claims.getExpiration();
             if (userId <= 0
                     || username == null || username.isBlank()
                     || tokenId == null || tokenId.isBlank()
+                    || issuedAt == null
                     || expiration == null) {
                 throw new BusinessException(ErrorCode.INVALID_TOKEN);
             }
@@ -203,7 +212,8 @@ public class JwtTokenProvider {
                             .toList()
                     : List.of();
 
-            return new JwtClaimsPayload(userId, username, roles, tokenId, expiration.toInstant());
+            return new JwtClaimsPayload(
+                    userId, username, roles, tokenId, issuedAt.toInstant(), expiration.toInstant());
         } catch (JwtException | IllegalArgumentException ex) {
             throw new BusinessException(ErrorCode.INVALID_TOKEN, "Invalid or expired JWT token", ex);
         }

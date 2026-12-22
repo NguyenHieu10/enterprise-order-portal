@@ -35,6 +35,10 @@ public final class RedisKeys {
         return PREFIX + ":auth:blacklist:" + requireValidSegment(jti, "jti");
     }
 
+    public static String authUserRevokedBeforeKey(Long userId) {
+        return PREFIX + ":auth:revoked-before:" + requirePositiveId(userId, "userId");
+    }
+
     public static String authRefreshTokenKey(Long userId, String tokenId) {
         return PREFIX + ":auth:refresh:"
                 + requirePositiveId(userId, "userId") + ":"

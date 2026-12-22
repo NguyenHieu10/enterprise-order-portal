@@ -4,6 +4,7 @@ import com.enterprise.portal.security.JwtAuthenticationFilter;
 import com.enterprise.portal.security.JwtTokenProvider;
 import com.enterprise.portal.security.RestAccessDeniedHandler;
 import com.enterprise.portal.security.RestAuthenticationEntryPoint;
+import com.enterprise.portal.security.TokenBlacklistService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -31,6 +32,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 public class SecurityConfig {
 
     private final JwtTokenProvider jwtTokenProvider;
+    private final TokenBlacklistService tokenBlacklistService;
     private final RestAuthenticationEntryPoint authenticationEntryPoint;
     private final RestAccessDeniedHandler accessDeniedHandler;
 
@@ -59,7 +61,7 @@ public class SecurityConfig {
                         .authenticated())
                 // Khởi tạo trực tiếp để tránh Spring Boot đăng ký Filter hai lần
                 .addFilterBefore(
-                        new JwtAuthenticationFilter(jwtTokenProvider),
+                        new JwtAuthenticationFilter(jwtTokenProvider, tokenBlacklistService),
                         UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }

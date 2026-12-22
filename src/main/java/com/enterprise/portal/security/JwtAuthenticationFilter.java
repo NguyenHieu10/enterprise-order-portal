@@ -1,6 +1,7 @@
 package com.enterprise.portal.security;
 
 import com.enterprise.portal.exception.BusinessException;
+import com.enterprise.portal.exception.ErrorCode;
 import com.enterprise.portal.util.TraceIdFilter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -10,6 +11,7 @@ import java.io.IOException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.dao.DataAccessException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -29,12 +31,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     public static final String BEARER_PREFIX = "Bearer ";
 
     private final JwtTokenProvider jwtTokenProvider;
+    private final TokenBlacklistService tokenBlacklistService;
 
-    public JwtAuthenticationFilter(JwtTokenProvider jwtTokenProvider) {
+    public JwtAuthenticationFilter(
+            JwtTokenProvider jwtTokenProvider,
+            TokenBlacklistService tokenBlacklistService) {
         if (jwtTokenProvider == null) {
             throw new IllegalArgumentException("jwtTokenProvider must not be null");
         }
+        if (tokenBlacklistService == null) {
+            throw new IllegalArgumentException("tokenBlacklistService must not be null");
+        }
         this.jwtTokenProvider = jwtTokenProvider;
+        this.tokenBlacklistService = tokenBlacklistService;
     }
 
     @Override
@@ -55,6 +64,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             try {
                 JwtClaimsPayload claims = jwtTokenProvider.parseAndValidate(token);
+                if (tokenBlacklistService.isRevoked(claims.tokenId(), claims.userId(), claims.issuedAt())) {
+                    throw new BusinessException(ErrorCode.INVALID_TOKEN, "Token has been revoked");
+                }
+
                 PortalUserDetails principal = PortalUserDetails.fromJwtClaims(claims);
                 UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
                         principal,
@@ -68,13 +81,21 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 SecurityContextHolder.setContext(context);
             } catch (BusinessException ex) {
                 SecurityContextHolder.clearContext();
-
                 log.warn(
                         "JWT authentication rejected: method={}, uri={}, code={}, traceId={}",
                         request.getMethod(),
                         request.getRequestURI(),
                         ex.getErrorCode().getCode(),
                         MDC.get(TraceIdFilter.TRACE_ID_MDC_KEY));
+            } catch (DataAccessException ex) {
+                // Chiến lược Fail-Closed: Redis gặp sự cố thì từ chối xác thực để token đã thu hồi không lọt qua
+                SecurityContextHolder.clearContext();
+                log.error(
+                        "JWT revocation check failed due to Redis error (fail-closed): method={}, uri={}, traceId={}",
+                        request.getMethod(),
+                        request.getRequestURI(),
+                        MDC.get(TraceIdFilter.TRACE_ID_MDC_KEY),
+                        ex);
             }
         }
 

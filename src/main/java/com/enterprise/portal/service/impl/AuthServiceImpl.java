@@ -1,6 +1,7 @@
 package com.enterprise.portal.service.impl;
 
 import com.enterprise.portal.dto.request.LoginRequest;
+import com.enterprise.portal.dto.request.LogoutRequest;
 import com.enterprise.portal.dto.request.RefreshTokenRequest;
 import com.enterprise.portal.dto.request.RegisterRequest;
 import com.enterprise.portal.dto.response.AuthTokenResponse;
@@ -16,7 +17,9 @@ import com.enterprise.portal.security.JwtClaimsPayload;
 import com.enterprise.portal.security.JwtTokenProvider;
 import com.enterprise.portal.security.PortalUserDetails;
 import com.enterprise.portal.security.RefreshTokenStore;
+import com.enterprise.portal.security.TokenBlacklistService;
 import com.enterprise.portal.service.AuthService;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -33,7 +36,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Implements user registration with BCrypt hashing, stateless JWT login, and atomic refresh token rotation.
+ * Implements user registration with BCrypt hashing, stateless JWT login, atomic refresh token rotation,
+ * Redis-backed logout blacklisting, and admin account locking.
  */
 @Service
 @RequiredArgsConstructor
@@ -45,6 +49,7 @@ public class AuthServiceImpl implements AuthService {
     private final AuthenticationManager authenticationManager;
     private final JwtTokenProvider jwtTokenProvider;
     private final RefreshTokenStore refreshTokenStore;
+    private final TokenBlacklistService tokenBlacklistService;
 
     @Override
     @Transactional
@@ -159,6 +164,62 @@ public class AuthServiceImpl implements AuthService {
 
         PortalUserDetails freshPrincipal = PortalUserDetails.fromUser(user);
         return issueTokenPair(freshPrincipal);
+    }
+
+    @Override
+    public void logout(String accessToken, LogoutRequest request) {
+        JwtClaimsPayload accessClaims = jwtTokenProvider.parseAndValidate(accessToken);
+
+        JwtClaimsPayload refreshClaims = null;
+        if (request != null && request.refreshToken() != null && !request.refreshToken().isBlank()) {
+            refreshClaims = jwtTokenProvider.parseRefreshToken(request.refreshToken());
+            // Chặn Cross-User Revocation: không cho User A thu hồi Refresh Token thuộc về User B
+            if (!refreshClaims.userId().equals(accessClaims.userId())) {
+                throw new BusinessException(ErrorCode.INVALID_TOKEN, "Refresh token does not belong to current user");
+            }
+        }
+
+        tokenBlacklistService.blacklistToken(accessClaims.tokenId(), accessClaims.expiresAt());
+        if (refreshClaims != null) {
+            refreshTokenStore.revoke(refreshClaims.userId(), refreshClaims.tokenId());
+        }
+    }
+
+    @Override
+    @Transactional
+    public UserProfileResponse lockUserAccount(Long targetUserId, Long actorUserId) {
+        if (targetUserId == null || targetUserId <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "targetUserId must be positive");
+        }
+        if (actorUserId == null || actorUserId <= 0) {
+            throw new IllegalArgumentException("actorUserId must be positive");
+        }
+        if (targetUserId.equals(actorUserId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Cannot lock your own account");
+        }
+
+        User user = userRepository.findWithRolesById(targetUserId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "User not found"));
+        user.setStatus(UserStatus.LOCKED);
+        User savedUser = userRepository.saveAndFlush(user);
+
+        // Ghi mốc thu hồi toàn bộ Access Token cũ của user lên Redis với TTL bằng vòng đời tối đa của Access Token
+        tokenBlacklistService.revokeAllUserTokensBefore(
+                savedUser.getId(),
+                Instant.now(),
+                jwtTokenProvider.getAccessTokenTtl());
+
+        List<String> roles = savedUser.getRoles().stream()
+                .map(Role::getCode)
+                .sorted()
+                .toList();
+
+        return new UserProfileResponse(
+                savedUser.getId(),
+                savedUser.getUsername(),
+                savedUser.getFullName(),
+                savedUser.getStatus(),
+                roles);
     }
 
     private AuthTokenResponse issueTokenPair(PortalUserDetails principal) {

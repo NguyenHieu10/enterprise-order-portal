@@ -15,4 +15,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
     // Tải sẵn roles trong 1 câu SQL để tránh N+1 và LazyInitializationException khi open-in-view=false
     @EntityGraph(attributePaths = "roles")
     Optional<User> findWithRolesByUsername(String username);
+
+    @EntityGraph(attributePaths = "roles")
+    Optional<User> findWithRolesById(Long id);
 }

@@ -4,13 +4,14 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * Verified JWT claims extracted from a signed access token.
+ * Verified JWT claims extracted from a signed access or refresh token.
  */
 public record JwtClaimsPayload(
         Long userId,
         String username,
         List<String> roles,
         String tokenId,
+        Instant issuedAt,
         Instant expiresAt) {
 
     public JwtClaimsPayload {
