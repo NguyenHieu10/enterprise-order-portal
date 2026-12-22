@@ -1,6 +1,7 @@
 package com.enterprise.portal.controller.api;
 
 import com.enterprise.portal.dto.request.LoginRequest;
+import com.enterprise.portal.dto.request.RefreshTokenRequest;
 import com.enterprise.portal.dto.request.RegisterRequest;
 import com.enterprise.portal.dto.response.ApiResponse;
 import com.enterprise.portal.dto.response.AuthTokenResponse;
@@ -43,6 +44,12 @@ public class AuthController {
         AuthTokenResponse tokenResponse = authService.login(request);
         return ResponseEntity.ok(
                 ApiResponse.ok(tokenResponse, "Login successful"));
+    }
+
+    @PostMapping("/refresh")
+    public ResponseEntity<ApiResponse<AuthTokenResponse>> refresh(@Valid @RequestBody RefreshTokenRequest request) {
+        AuthTokenResponse tokenResponse = authService.refresh(request);
+        return ResponseEntity.ok(ApiResponse.ok(tokenResponse, "Token refreshed successfully"));
     }
 
     @GetMapping("/me")

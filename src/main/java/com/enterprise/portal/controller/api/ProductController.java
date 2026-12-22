@@ -14,6 +14,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
@@ -49,6 +50,7 @@ public class ProductController {
     }
 
     @PostMapping
+    @PreAuthorize("hasAnyRole('ADMIN', 'STAFF')")
     @RateLimit(maxRequests = 20, windowSeconds = 60, key = "products.create", keyBy = RateLimit.KeyStrategy.USER_OR_IP)
     @LogExecutionTime(warnThresholdMs = 300, operation = "products.create")
     public ResponseEntity<ApiResponse<ProductResponse>> createProduct(@Valid @RequestBody CreateProductRequest request) {
@@ -58,6 +60,7 @@ public class ProductController {
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'STAFF')")
     @LogExecutionTime(warnThresholdMs = 300, operation = "products.update")
     public ApiResponse<ProductResponse> updateProduct(
             @PathVariable Long id,
@@ -66,6 +69,7 @@ public class ProductController {
     }
 
     @PatchMapping("/{id}/stock")
+    @PreAuthorize("hasAnyRole('ADMIN', 'STAFF')")
     @RateLimit(maxRequests = 30, windowSeconds = 60, key = "products.adjustStock", keyBy = RateLimit.KeyStrategy.USER_OR_IP)
     @LogExecutionTime(warnThresholdMs = 300, operation = "products.adjustStock")
     public ApiResponse<ProductResponse> adjustStock(
@@ -74,7 +78,9 @@ public class ProductController {
         return ApiResponse.ok(productService.adjustStock(id, request), "Product stock adjusted successfully");
     }
 
+    // Chỉ ADMIN mới được phép ngừng kinh doanh (soft-delete) sản phẩm
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     @LogExecutionTime(warnThresholdMs = 300, operation = "products.discontinue")
     public ApiResponse<ProductResponse> discontinueProduct(@PathVariable Long id) {
         return ApiResponse.ok(productService.discontinue(id), "Product discontinued successfully");

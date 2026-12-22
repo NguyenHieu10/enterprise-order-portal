@@ -3,21 +3,21 @@ package com.enterprise.portal.exception;
 import com.enterprise.portal.dto.response.ApiResponse;
 import com.enterprise.portal.dto.response.FieldErrorDetail;
 import com.enterprise.portal.util.TraceIdFilter;
-
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
-
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -134,6 +134,17 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.error(ErrorCode.VALIDATION_ERROR, message));
     }
 
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleAccessDenied(
+            AccessDeniedException ex,
+            HttpServletRequest request) {
+        // Bắt riêng AccessDeniedException/AuthorizationDeniedException từ @PreAuthorize để không bị Exception.class nuốt thành HTTP 500
+        log.warn("Access denied: method={}, uri={}, principal={}, traceId={}",
+                request.getMethod(), request.getRequestURI(), resolvePrincipalName(request), currentTraceId());
+        return ResponseEntity.status(ErrorCode.FORBIDDEN.getHttpStatus())
+                .body(ApiResponse.error(ErrorCode.FORBIDDEN));
+    }
+
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ApiResponse<Void>> handleNoResourceFound(
             NoResourceFoundException ex,
@@ -157,6 +168,17 @@ public class GlobalExceptionHandler {
 
     private static String currentTraceId() {
         return MDC.get(TraceIdFilter.TRACE_ID_MDC_KEY);
+    }
+
+    private static String resolvePrincipalName(HttpServletRequest request) {
+        if (request.getUserPrincipal() != null) {
+            return request.getUserPrincipal().getName();
+        }
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getName() != null) {
+            return authentication.getName();
+        }
+        return "anonymous";
     }
 
     private static String normalizeMessage(String message) {

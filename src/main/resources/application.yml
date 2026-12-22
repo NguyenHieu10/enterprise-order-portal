@@ -60,6 +60,7 @@ app:
       # Secret Base64 >= 256-bit cho HS256; trên Production bắt buộc inject qua biến môi trường JWT_SECRET
       secret: ${JWT_SECRET:cG9ydGFsLWRldi1qd3Qtc2VjcmV0LWtleS1mb3ItaHMyNTYtMjAyNi1jaGFuZ2UtaW4tcHJvZHVjdGlvbg==}
       access-token-expiration-ms: ${JWT_ACCESS_EXPIRATION_MS:900000}
+      refresh-token-expiration-ms: ${JWT_REFRESH_EXPIRATION_MS:604800000}
       issuer: ${JWT_ISSUER:enterprise-order-portal}
 
 logging:

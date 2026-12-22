@@ -13,5 +13,6 @@ import org.springframework.validation.annotation.Validated;
 public record JwtProperties(
         @NotBlank String secret,
         @Positive long accessTokenExpirationMs,
+        @Positive long refreshTokenExpirationMs,
         @NotBlank String issuer) {
 }

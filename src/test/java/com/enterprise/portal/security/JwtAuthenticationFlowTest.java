@@ -30,6 +30,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import javax.crypto.SecretKey;
 import org.junit.jupiter.api.AfterEach;
@@ -39,6 +40,7 @@ import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -68,6 +70,7 @@ class JwtAuthenticationFlowTest {
     private final CustomUserDetailsService customUserDetailsService;
     private final RestAccessDeniedHandler accessDeniedHandler;
     private final UserRepository userRepository;
+    private final StringRedisTemplate redisTemplate;
     private final JdbcTemplate jdbcTemplate;
 
     @Autowired
@@ -79,6 +82,7 @@ class JwtAuthenticationFlowTest {
             CustomUserDetailsService customUserDetailsService,
             RestAccessDeniedHandler accessDeniedHandler,
             UserRepository userRepository,
+            StringRedisTemplate redisTemplate,
             JdbcTemplate jdbcTemplate) {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
@@ -87,6 +91,7 @@ class JwtAuthenticationFlowTest {
         this.customUserDetailsService = customUserDetailsService;
         this.accessDeniedHandler = accessDeniedHandler;
         this.userRepository = userRepository;
+        this.redisTemplate = redisTemplate;
         this.jdbcTemplate = jdbcTemplate;
     }
 
@@ -164,7 +169,7 @@ class JwtAuthenticationFlowTest {
 
         // 5. Secret ngắn hơn 32 byte (256-bit) -> Fail-Fast ngay trong constructor
         String shortSecretBase64 = Base64.getEncoder().encodeToString("too-short-key".getBytes());
-        JwtProperties weakProperties = new JwtProperties(shortSecretBase64, 60_000L, "enterprise-order-portal");
+        JwtProperties weakProperties = new JwtProperties(shortSecretBase64, 60_000L, 604_800_000L, "enterprise-order-portal");
         assertThrows(IllegalArgumentException.class, () -> new JwtTokenProvider(weakProperties));
     }
 
@@ -361,6 +366,17 @@ class JwtAuthenticationFlowTest {
     }
 
     private void cleanupTestUsers() {
+        // Dọn luôn các Redis refresh token key phát sinh từ luồng login để Redis local không tồn key rác
+        List<Long> userIds = jdbcTemplate.queryForList(
+                "SELECT id FROM users WHERE username LIKE ?",
+                Long.class,
+                TEST_USERNAME_PREFIX + "%");
+        for (Long userId : userIds) {
+            Set<String> keys = redisTemplate.keys("portal:auth:refresh:" + userId + ":*");
+            if (keys != null && !keys.isEmpty()) {
+                redisTemplate.delete(keys);
+            }
+        }
         jdbcTemplate.update(
                 "DELETE ur FROM user_roles ur JOIN users u ON ur.user_id = u.id WHERE u.username LIKE ?",
                 TEST_USERNAME_PREFIX + "%");

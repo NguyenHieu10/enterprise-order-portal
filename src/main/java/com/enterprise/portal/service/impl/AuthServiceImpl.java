@@ -1,6 +1,7 @@
 package com.enterprise.portal.service.impl;
 
 import com.enterprise.portal.dto.request.LoginRequest;
+import com.enterprise.portal.dto.request.RefreshTokenRequest;
 import com.enterprise.portal.dto.request.RegisterRequest;
 import com.enterprise.portal.dto.response.AuthTokenResponse;
 import com.enterprise.portal.dto.response.UserProfileResponse;
@@ -11,11 +12,14 @@ import com.enterprise.portal.exception.BusinessException;
 import com.enterprise.portal.exception.ErrorCode;
 import com.enterprise.portal.repository.mysql.RoleRepository;
 import com.enterprise.portal.repository.mysql.UserRepository;
+import com.enterprise.portal.security.JwtClaimsPayload;
 import com.enterprise.portal.security.JwtTokenProvider;
 import com.enterprise.portal.security.PortalUserDetails;
+import com.enterprise.portal.security.RefreshTokenStore;
 import com.enterprise.portal.service.AuthService;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -29,8 +33,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Implements user registration with BCrypt hashing and stateless JWT login via
- * Spring Security.
+ * Implements user registration with BCrypt hashing, stateless JWT login, and atomic refresh token rotation.
  */
 @Service
 @RequiredArgsConstructor
@@ -41,6 +44,7 @@ public class AuthServiceImpl implements AuthService {
     private final PasswordEncoder passwordEncoder;
     private final AuthenticationManager authenticationManager;
     private final JwtTokenProvider jwtTokenProvider;
+    private final RefreshTokenStore refreshTokenStore;
 
     @Override
     @Transactional
@@ -103,9 +107,7 @@ public class AuthServiceImpl implements AuthService {
         }
 
         String username = request.username().strip().toLowerCase(Locale.ROOT);
-
         Authentication authentication;
-
         try {
             authentication = authenticationManager.authenticate(
                     new UsernamePasswordAuthenticationToken(
@@ -128,7 +130,43 @@ public class AuthServiceImpl implements AuthService {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
 
+        return issueTokenPair(principal);
+    }
+
+    @Override
+    public AuthTokenResponse refresh(RefreshTokenRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("request must not be null");
+        }
+
+        JwtClaimsPayload claims = jwtTokenProvider.parseRefreshToken(request.refreshToken());
+
+        // Tiêu hủy nguyên tử refresh token cũ trước khi phát hành cặp mới để chặn replay/race condition
+        boolean consumed = refreshTokenStore.consume(claims.userId(), claims.tokenId());
+        if (!consumed) {
+            throw new BusinessException(ErrorCode.INVALID_TOKEN, "Refresh token has been revoked or already used");
+        }
+
+        // Tải lại User + roles mới nhất từ MySQL để phản ánh tức thì thay đổi quyền hoặc khóa tài khoản
+        User user = userRepository.findWithRolesByUsername(claims.username())
+                .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_TOKEN));
+        if (!claims.userId().equals(user.getId())) {
+            throw new BusinessException(ErrorCode.INVALID_TOKEN);
+        }
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new BusinessException(ErrorCode.ACCOUNT_DISABLED);
+        }
+
+        PortalUserDetails freshPrincipal = PortalUserDetails.fromUser(user);
+        return issueTokenPair(freshPrincipal);
+    }
+
+    private AuthTokenResponse issueTokenPair(PortalUserDetails principal) {
         String accessToken = jwtTokenProvider.generateAccessToken(principal);
+        // Sinh sẵn jti để truyền thẳng cho cả JWT lẫn Redis, tránh tốn 1 vòng verify/parse thừa ngay sau khi ký
+        String refreshTokenId = UUID.randomUUID().toString();
+        String refreshToken = jwtTokenProvider.generateRefreshToken(principal, refreshTokenId);
+        refreshTokenStore.store(principal.getUserId(), refreshTokenId, jwtTokenProvider.getRefreshTokenTtl());
 
         UserProfileResponse profile = new UserProfileResponse(
                 principal.getUserId(),
@@ -139,7 +177,9 @@ public class AuthServiceImpl implements AuthService {
 
         return AuthTokenResponse.bearer(
                 accessToken,
+                refreshToken,
                 jwtTokenProvider.getAccessTokenExpirationSeconds(),
+                jwtTokenProvider.getRefreshTokenExpirationSeconds(),
                 profile);
     }
 }
