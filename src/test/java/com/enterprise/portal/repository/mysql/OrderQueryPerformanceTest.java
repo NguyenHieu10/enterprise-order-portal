@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -20,6 +21,7 @@ import com.enterprise.portal.exception.ErrorCode;
 import com.enterprise.portal.exception.GlobalExceptionHandler;
 import com.enterprise.portal.service.OrderMapper;
 import com.enterprise.portal.service.OrderQueryService;
+import com.enterprise.portal.service.OrderService;
 import com.enterprise.portal.service.impl.OrderQueryServiceImpl;
 import com.enterprise.portal.util.TraceIdFilter;
 import jakarta.persistence.EntityManager;
@@ -262,7 +264,8 @@ class OrderQueryPerformanceTest {
                 new BigDecimal("350.00"), 2, LocalDateTime.of(2026, 12, 18, 14, 0));
         flushAndClear();
 
-        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new OrderController(this.orderQueryService))
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(
+                        new OrderController(this.orderQueryService, mock(OrderService.class)))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .addFilters(new TraceIdFilter())
                 .build();

@@ -29,6 +29,9 @@ public enum ErrorCode {
     DUPLICATE_USERNAME(HttpStatus.CONFLICT, "DUPLICATE_USERNAME", "Username already exists"),
     DUPLICATE_SKU(HttpStatus.CONFLICT, "DUPLICATE_SKU", "Product SKU already exists"),
     INSUFFICIENT_STOCK(HttpStatus.CONFLICT, "INSUFFICIENT_STOCK", "Insufficient product stock"),
+    PRODUCT_NOT_AVAILABLE(HttpStatus.CONFLICT, "PRODUCT_NOT_AVAILABLE", "Product is not available for ordering"),
+    CONCURRENT_MODIFICATION(
+            HttpStatus.CONFLICT, "CONCURRENT_MODIFICATION", "Resource was modified concurrently, please retry"),
     DUPLICATE_IDEMPOTENCY_KEY(
             HttpStatus.CONFLICT, "DUPLICATE_IDEMPOTENCY_KEY", "Request with this Idempotency-Key is already processed"),
 
