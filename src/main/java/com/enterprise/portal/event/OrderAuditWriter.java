@@ -7,4 +7,8 @@ package com.enterprise.portal.event;
 public interface OrderAuditWriter {
 
     void writeAudit(OrderCreatedEvent event);
+
+    // Giữ default method để không phá @FunctionalInterface và các lambda/mock ở bộ test trước
+    default void writeStatusChangeAudit(OrderStatusChangedEvent event) {
+    }
 }

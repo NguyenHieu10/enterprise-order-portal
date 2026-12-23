@@ -1,10 +1,12 @@
 package com.enterprise.portal.service;
 
+import com.enterprise.portal.dto.request.CancelOrderRequest;
 import com.enterprise.portal.dto.request.PlaceOrderRequest;
+import com.enterprise.portal.dto.request.UpdateOrderStatusRequest;
 import com.enterprise.portal.dto.response.OrderResponse;
 
 /**
- * Transactional order command service handling high-concurrency order placement.
+ * Transactional order command service handling order placement, status transitions, and atomic cancellation.
  */
 public interface OrderService {
 
@@ -21,4 +23,24 @@ public interface OrderService {
             Long customerId,
             String customerName,
             StockDeductionStrategy strategy);
+
+    /**
+     * Advances an order along its valid backoffice state transition graph ({@code PENDING -> CONFIRMED -> PAID -> SHIPPING -> COMPLETED}).
+     */
+    OrderResponse updateOrderStatus(
+            Long orderId,
+            UpdateOrderStatusRequest request,
+            String actorUsername,
+            String actorRole);
+
+    /**
+     * Cancels an eligible order and atomically restores product inventory under a pessimistic order row lock.
+     */
+    OrderResponse cancelOrder(
+            Long orderId,
+            CancelOrderRequest request,
+            Long actorUserId,
+            String actorUsername,
+            String actorRole,
+            boolean privilegedActor);
 }

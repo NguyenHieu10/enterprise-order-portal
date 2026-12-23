@@ -1,22 +1,31 @@
 package com.enterprise.portal.service.impl;
 
+import com.enterprise.portal.dto.request.CancelOrderRequest;
 import com.enterprise.portal.dto.request.OrderItemRequest;
 import com.enterprise.portal.dto.request.PlaceOrderRequest;
+import com.enterprise.portal.dto.request.UpdateOrderStatusRequest;
 import com.enterprise.portal.dto.response.OrderResponse;
 import com.enterprise.portal.entity.mysql.Order;
 import com.enterprise.portal.entity.mysql.OrderItem;
 import com.enterprise.portal.entity.mysql.OrderStatus;
 import com.enterprise.portal.entity.mysql.Product;
 import com.enterprise.portal.entity.mysql.ProductStatus;
+import com.enterprise.portal.entity.mysql.Role;
+import com.enterprise.portal.event.OrderCreatedEvent;
+import com.enterprise.portal.event.OrderStatusChangedEvent;
 import com.enterprise.portal.exception.BusinessException;
 import com.enterprise.portal.exception.ErrorCode;
 import com.enterprise.portal.repository.mysql.OrderRepository;
 import com.enterprise.portal.repository.mysql.ProductRepository;
+import com.enterprise.portal.security.PortalUserDetails;
 import com.enterprise.portal.service.OrderMapper;
 import com.enterprise.portal.service.OrderService;
 import com.enterprise.portal.service.StockDeductionStrategy;
+import com.enterprise.portal.util.TraceIdFilter;
 import jakarta.persistence.OptimisticLockException;
+import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -33,14 +42,22 @@ import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 /**
- * High-concurrency order placement service supporting atomic conditional update,
- * deadlock-free pessimistic locking, and bounded-retry optimistic locking.
+ * Transactional order command service handling high-concurrency order placement,
+ * backoffice status transitions, atomic cancellation stock restoration, and post-commit domain events.
  */
 @Service
 @RequiredArgsConstructor
@@ -56,6 +73,7 @@ public class OrderServiceImpl implements OrderService {
     private final OrderRepository orderRepository;
     private final OrderMapper orderMapper;
     private final TransactionTemplate transactionTemplate;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     public OrderResponse placeOrder(PlaceOrderRequest request, Long customerId, String customerName) {
@@ -98,6 +116,130 @@ public class OrderServiceImpl implements OrderService {
             case OPTIMISTIC_LOCK ->
                     placeOrderWithOptimisticLock(sortedQuantities, customerId, normalizedCustomerName);
         };
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public OrderResponse updateOrderStatus(
+            Long orderId,
+            UpdateOrderStatusRequest request,
+            String actorUsername,
+            String actorRole) {
+        if (orderId == null || orderId <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Order ID must be positive");
+        }
+        if (request == null || request.targetStatus() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Target order status is required");
+        }
+        // Chặn chuyển sang CANCELLED qua endpoint status để mọi luồng hủy bắt buộc đi qua cancelOrder có hoàn kho
+        if (request.targetStatus() == OrderStatus.CANCELLED) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_ORDER_STATUS_TRANSITION,
+                    "Use the dedicated cancel endpoint to cancel orders and restore stock");
+        }
+
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND, "Order not found: " + orderId));
+
+        OrderStatus previousStatus = order.getStatus();
+        OrderStatus targetStatus = request.targetStatus();
+        if (!previousStatus.canTransitionTo(targetStatus)) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_ORDER_STATUS_TRANSITION,
+                    "Cannot transition order " + orderId + " from " + previousStatus + " to " + targetStatus);
+        }
+
+        order.setStatus(targetStatus);
+        Order savedOrder = orderRepository.saveAndFlush(order);
+        // Nạp sẵn orderItems trong cùng transaction để OrderMapper đọc an toàn khi tắt open-in-view
+        savedOrder.getOrderItems().size();
+
+        eventPublisher.publishEvent(new OrderStatusChangedEvent(
+                savedOrder.getId(),
+                savedOrder.getOrderCode(),
+                previousStatus,
+                targetStatus,
+                normalizeReason(request.reason()),
+                normalizeActor(actorUsername, "system"),
+                normalizeActor(actorRole, ""),
+                MDC.get(TraceIdFilter.TRACE_ID_MDC_KEY),
+                Instant.now()));
+
+        return orderMapper.toResponse(savedOrder);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public OrderResponse cancelOrder(
+            Long orderId,
+            CancelOrderRequest request,
+            Long actorUserId,
+            String actorUsername,
+            String actorRole,
+            boolean privilegedActor) {
+        if (orderId == null || orderId <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Order ID must be positive");
+        }
+        if (actorUserId == null || actorUserId <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Actor user ID must be positive");
+        }
+
+        // Khóa độc quyền dòng orders.id để nhiều yêu cầu hủy đồng thời chỉ cho phép đúng 1 luồng hoàn kho
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND, "Order not found: " + orderId));
+
+        if (!privilegedActor && !order.getCustomerId().equals(actorUserId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "You are not allowed to cancel this order");
+        }
+
+        OrderStatus previousStatus = order.getStatus();
+        if (!previousStatus.canTransitionTo(OrderStatus.CANCELLED)) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_ORDER_STATUS_TRANSITION,
+                    "Cannot cancel order " + orderId + " in status " + previousStatus);
+        }
+
+        order.setStatus(OrderStatus.CANCELLED);
+        Order savedOrder = orderRepository.saveAndFlush(order);
+
+        // Gom và sắp xếp productId tăng dần bằng TreeMap để cùng thứ tự khóa với luồng đặt đơn, tránh Deadlock
+        Map<Long, Integer> restoreQuantities = new TreeMap<>();
+        for (OrderItem item : savedOrder.getOrderItems()) {
+            restoreQuantities.merge(item.getProductId(), item.getQuantity(), Math::addExact);
+        }
+
+        // Dựng DTO trước khi adjustStockAtomically (clearAutomatically=true) xóa Persistence Context
+        OrderResponse response = orderMapper.toResponse(savedOrder);
+
+        LocalDateTime now = LocalDateTime.now();
+        for (Map.Entry<Long, Integer> entry : restoreQuantities.entrySet()) {
+            Long productId = entry.getKey();
+            int quantity = entry.getValue();
+            int updatedRows = productRepository.adjustStockAtomically(
+                    productId,
+                    quantity,
+                    ProductStatus.ACTIVE,
+                    ProductStatus.OUT_OF_STOCK,
+                    ProductStatus.DISCONTINUED,
+                    now);
+            if (updatedRows == 0) {
+                log.warn("Product not found during stock restoration on cancel: orderId={}, productId={}, quantity={}",
+                        orderId, productId, quantity);
+            }
+        }
+
+        eventPublisher.publishEvent(new OrderStatusChangedEvent(
+                savedOrder.getId(),
+                savedOrder.getOrderCode(),
+                previousStatus,
+                OrderStatus.CANCELLED,
+                normalizeReason(request == null ? null : request.reason()),
+                normalizeActor(actorUsername, "system"),
+                normalizeActor(actorRole, ""),
+                MDC.get(TraceIdFilter.TRACE_ID_MDC_KEY),
+                Instant.now()));
+
+        return response;
     }
 
     private OrderResponse placeOrderWithAtomicUpdate(
@@ -287,7 +429,66 @@ public class OrderServiceImpl implements OrderService {
         order.recalculateTotalAmount();
 
         Order savedOrder = orderRepository.saveAndFlush(order);
+        // Phát event trong transaction để OrderLifecycleEventListener chỉ chạy ở pha AFTER_COMMIT
+        eventPublisher.publishEvent(buildOrderCreatedEvent(savedOrder, customerName));
         return orderMapper.toResponse(savedOrder);
+    }
+
+    private OrderCreatedEvent buildOrderCreatedEvent(Order savedOrder, String fallbackCustomerName) {
+        String actorUsername = fallbackCustomerName;
+        String actorRole = Role.ROLE_CUSTOMER;
+
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getPrincipal() instanceof PortalUserDetails principal) {
+            actorUsername = principal.getUsername();
+            actorRole = String.join(",", principal.getRoleCodes());
+        }
+
+        return new OrderCreatedEvent(
+                savedOrder.getId(),
+                savedOrder.getOrderCode(),
+                savedOrder.getCustomerId(),
+                savedOrder.getCustomerName(),
+                savedOrder.getTotalAmount(),
+                actorUsername,
+                actorRole,
+                resolveClientIp(),
+                MDC.get(TraceIdFilter.TRACE_ID_MDC_KEY),
+                Instant.now());
+    }
+
+    private static String resolveClientIp() {
+        RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
+        if (attributes instanceof ServletRequestAttributes servletAttributes) {
+            HttpServletRequest request = servletAttributes.getRequest();
+            // Giả định ứng dụng chạy sau Reverse Proxy tin cậy (Nginx đã ghi đè X-Forwarded-For) để lưu đúng IP thật
+            String forwardedFor = request.getHeader("X-Forwarded-For");
+            if (forwardedFor != null && !forwardedFor.isBlank()) {
+                int commaIndex = forwardedFor.indexOf(',');
+                String firstHop = (commaIndex >= 0 ? forwardedFor.substring(0, commaIndex) : forwardedFor).strip();
+                if (!firstHop.isEmpty()) {
+                    return firstHop;
+                }
+            }
+            String remoteAddr = request.getRemoteAddr();
+            return (remoteAddr == null || remoteAddr.isBlank()) ? null : remoteAddr.strip();
+        }
+        return null;
+    }
+
+    private static String normalizeReason(String reason) {
+        if (reason == null) {
+            return null;
+        }
+        String stripped = reason.strip();
+        return stripped.isEmpty() ? null : stripped;
+    }
+
+    private static String normalizeActor(String value, String fallback) {
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        return value.strip();
     }
 
     private OrderResponse executeInTransaction(Supplier<OrderResponse> action) {

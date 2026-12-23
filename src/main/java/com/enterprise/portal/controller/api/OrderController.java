@@ -2,11 +2,14 @@ package com.enterprise.portal.controller.api;
 
 import com.enterprise.portal.aop.LogExecutionTime;
 import com.enterprise.portal.aop.RateLimit;
+import com.enterprise.portal.dto.request.CancelOrderRequest;
 import com.enterprise.portal.dto.request.OrderSearchRequest;
 import com.enterprise.portal.dto.request.PlaceOrderRequest;
+import com.enterprise.portal.dto.request.UpdateOrderStatusRequest;
 import com.enterprise.portal.dto.response.ApiResponse;
 import com.enterprise.portal.dto.response.OrderResponse;
 import com.enterprise.portal.dto.response.PageResponse;
+import com.enterprise.portal.entity.mysql.Role;
 import com.enterprise.portal.exception.BusinessException;
 import com.enterprise.portal.exception.ErrorCode;
 import com.enterprise.portal.security.PortalUserDetails;
@@ -20,6 +23,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -27,7 +31,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * REST endpoints for placing customer orders and querying backoffice order records.
+ * REST endpoints for placing customer orders, managing status transitions and atomic cancellations,
+ * and querying backoffice order records.
  */
 @RestController
 @RequestMapping("/api/v1/orders")
@@ -76,5 +81,43 @@ public class OrderController {
     @LogExecutionTime(warnThresholdMs = 200, operation = "orders.detailByCode")
     public ApiResponse<OrderResponse> getOrderByCode(@PathVariable String orderCode) {
         return ApiResponse.ok(orderQueryService.getByOrderCode(orderCode));
+    }
+
+    @PatchMapping("/{id}/status")
+    @PreAuthorize("hasAnyRole('ADMIN', 'STAFF')")
+    @LogExecutionTime(warnThresholdMs = 300, operation = "orders.updateStatus")
+    public ApiResponse<OrderResponse> updateOrderStatus(
+            @PathVariable Long id,
+            @Valid @RequestBody UpdateOrderStatusRequest request,
+            @AuthenticationPrincipal PortalUserDetails principal) {
+        if (principal == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        String actorRole = String.join(",", principal.getRoleCodes());
+        OrderResponse updated = orderService.updateOrderStatus(id, request, principal.getUsername(), actorRole);
+        return ApiResponse.ok(updated, "Order status updated successfully");
+    }
+
+    @PostMapping("/{id}/cancel")
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'STAFF', 'ADMIN')")
+    @LogExecutionTime(warnThresholdMs = 300, operation = "orders.cancel")
+    public ApiResponse<OrderResponse> cancelOrder(
+            @PathVariable Long id,
+            @Valid @RequestBody(required = false) CancelOrderRequest request,
+            @AuthenticationPrincipal PortalUserDetails principal) {
+        if (principal == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        boolean privilegedActor = principal.getRoleCodes().contains(Role.ROLE_ADMIN)
+                || principal.getRoleCodes().contains(Role.ROLE_STAFF);
+        String actorRole = String.join(",", principal.getRoleCodes());
+        OrderResponse cancelled = orderService.cancelOrder(
+                id,
+                request,
+                principal.getUserId(),
+                principal.getUsername(),
+                actorRole,
+                privilegedActor);
+        return ApiResponse.ok(cancelled, "Order cancelled successfully");
     }
 }

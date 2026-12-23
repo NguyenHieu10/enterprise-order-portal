@@ -36,18 +36,38 @@ public class OrderPostProcessDispatcher {
         if (event == null) {
             throw new IllegalArgumentException("event must not be null");
         }
-        submitSafely("audit", event, () -> auditWriter.writeAudit(event));
-        submitSafely("notification", event, () -> notificationSender.sendOrderConfirmation(event));
+        submitSafely("audit", event.orderId(), event.orderCode(), event.traceId(), () -> auditWriter.writeAudit(event));
+        submitSafely(
+                "notification",
+                event.orderId(),
+                event.orderCode(),
+                event.traceId(),
+                () -> notificationSender.sendOrderConfirmation(event));
     }
 
-    private void submitSafely(String taskName, OrderCreatedEvent event, Runnable action) {
+    /**
+     * Submits status-transition audit writing onto the bounded async pool after transaction commit.
+     */
+    public void dispatchOrderStatusChanged(OrderStatusChangedEvent event) {
+        if (event == null) {
+            throw new IllegalArgumentException("event must not be null");
+        }
+        submitSafely(
+                "status-audit",
+                event.orderId(),
+                event.orderCode(),
+                event.traceId(),
+                () -> auditWriter.writeStatusChangeAudit(event));
+    }
+
+    private void submitSafely(String taskName, Long orderId, String orderCode, String traceId, Runnable action) {
         // Dùng execute() thay vì submit() kết hợp try/catch để không bị nuốt exception trong Future
         Runnable safeTask = AsyncConfig.wrapWithMdc(() -> {
             try {
                 action.run();
             } catch (RuntimeException ex) {
                 log.error("Post-order async task failed: task={}, orderId={}, orderCode={}, traceId={}",
-                        taskName, event.orderId(), event.orderCode(), event.traceId(), ex);
+                        taskName, orderId, orderCode, traceId, ex);
             }
         });
 
@@ -55,7 +75,7 @@ public class OrderPostProcessDispatcher {
             orderAsyncExecutor.execute(safeTask);
         } catch (RejectedExecutionException ex) {
             log.error("Post-order async task rejected: task={}, orderId={}, orderCode={}, traceId={}",
-                    taskName, event.orderId(), event.orderCode(), event.traceId(), ex);
+                    taskName, orderId, orderCode, traceId, ex);
         }
     }
 }

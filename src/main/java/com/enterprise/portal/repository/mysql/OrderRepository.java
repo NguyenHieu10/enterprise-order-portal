@@ -3,10 +3,12 @@ package com.enterprise.portal.repository.mysql;
 import com.enterprise.portal.dto.response.OrderStatusSummaryProjection;
 import com.enterprise.portal.entity.mysql.Order;
 import com.enterprise.portal.entity.mysql.OrderStatus;
+import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -18,6 +20,11 @@ public interface OrderRepository extends JpaRepository<Order, Long>, OrderReposi
     // Dùng LEFT JOIN FETCH để nạp đủ Order + OrderItem trong 1 câu SQL và giữ cả đơn hàng có 0 item
     @Query("SELECT o FROM Order o LEFT JOIN FETCH o.orderItems WHERE o.id = :id")
     Optional<Order> findWithItemsById(@Param("id") Long id);
+
+    // Khóa hàng độc quyền (SELECT ... FOR UPDATE) trước khi đổi trạng thái hoặc hủy đơn để chống hoàn kho đúp
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM Order o WHERE o.id = :id")
+    Optional<Order> findByIdForUpdate(@Param("id") Long id);
 
     @EntityGraph(attributePaths = "orderItems")
     Optional<Order> findByOrderCode(String orderCode);
