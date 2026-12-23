@@ -13,6 +13,7 @@ import com.enterprise.portal.entity.mysql.Role;
 import com.enterprise.portal.exception.BusinessException;
 import com.enterprise.portal.exception.ErrorCode;
 import com.enterprise.portal.security.PortalUserDetails;
+import com.enterprise.portal.service.OrderIdempotencyService;
 import com.enterprise.portal.service.OrderQueryService;
 import com.enterprise.portal.service.OrderService;
 import jakarta.validation.Valid;
@@ -27,11 +28,12 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * REST endpoints for placing customer orders, managing status transitions and atomic cancellations,
+ * REST endpoints for placing customer orders idempotently, managing status transitions and atomic cancellations,
  * and querying backoffice order records.
  */
 @RestController
@@ -41,12 +43,15 @@ public class OrderController {
 
     private final OrderQueryService orderQueryService;
     private final OrderService orderService;
+    private final OrderIdempotencyService orderIdempotencyService;
 
     @PostMapping
     @PreAuthorize("hasAnyRole('CUSTOMER', 'STAFF', 'ADMIN')")
     @RateLimit(maxRequests = 30, windowSeconds = 60, key = "orders.place", keyBy = RateLimit.KeyStrategy.USER_OR_IP)
     @LogExecutionTime(warnThresholdMs = 500, operation = "orders.place")
     public ResponseEntity<ApiResponse<OrderResponse>> placeOrder(
+            @RequestHeader(name = OrderIdempotencyService.IDEMPOTENCY_KEY_HEADER, required = false)
+            String idempotencyKey,
             @Valid @RequestBody PlaceOrderRequest request,
             @AuthenticationPrincipal PortalUserDetails principal) {
         if (principal == null) {
@@ -56,7 +61,11 @@ public class OrderController {
         String customerName = !principal.getFullName().isBlank()
                 ? principal.getFullName()
                 : principal.getUsername();
-        OrderResponse created = orderService.placeOrder(request, principal.getUserId(), customerName);
+        OrderResponse created = orderIdempotencyService.placeOrderIdempotently(
+                idempotencyKey,
+                request,
+                principal.getUserId(),
+                customerName);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok(created, "Order placed successfully"));
     }

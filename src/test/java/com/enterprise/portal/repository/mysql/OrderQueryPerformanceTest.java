@@ -20,6 +20,7 @@ import com.enterprise.portal.exception.BusinessException;
 import com.enterprise.portal.exception.ErrorCode;
 import com.enterprise.portal.exception.GlobalExceptionHandler;
 import com.enterprise.portal.service.OrderMapper;
+import com.enterprise.portal.service.OrderIdempotencyService;
 import com.enterprise.portal.service.OrderQueryService;
 import com.enterprise.portal.service.OrderService;
 import com.enterprise.portal.service.impl.OrderQueryServiceImpl;
@@ -265,7 +266,10 @@ class OrderQueryPerformanceTest {
         flushAndClear();
 
         MockMvc mockMvc = MockMvcBuilders.standaloneSetup(
-                        new OrderController(this.orderQueryService, mock(OrderService.class)))
+                        new OrderController(
+                                this.orderQueryService,
+                                mock(OrderService.class),
+                                mock(OrderIdempotencyService.class)))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .addFilters(new TraceIdFilter())
                 .build();

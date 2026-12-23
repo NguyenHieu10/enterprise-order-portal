@@ -38,6 +38,7 @@ import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -458,6 +459,7 @@ class OrderTransactionBoundaryTest {
         PlaceOrderRequest request = new PlaceOrderRequest(List.of(new OrderItemRequest(productId, quantity)));
         MvcResult result = mockMvc.perform(post("/api/v1/orders")
                         .header(JwtAuthenticationFilter.AUTHORIZATION_HEADER, "Bearer " + accessToken)
+                        .header(OrderIdempotencyService.IDEMPOTENCY_KEY_HEADER, "tx-api-idem-" + UUID.randomUUID())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
@@ -506,6 +508,10 @@ class OrderTransactionBoundaryTest {
             Set<String> refreshKeys = redisTemplate.keys("portal:auth:refresh:" + userId + ":*");
             if (refreshKeys != null && !refreshKeys.isEmpty()) {
                 redisTemplate.delete(refreshKeys);
+            }
+            Set<String> idempotencyKeys = redisTemplate.keys("portal:order:idempotency:" + userId + ":*");
+            if (idempotencyKeys != null && !idempotencyKeys.isEmpty()) {
+                redisTemplate.delete(idempotencyKeys);
             }
         }
         jdbcTemplate.update("DELETE FROM orders WHERE customer_id >= ?", TEST_CUSTOMER_ID_MIN);
