@@ -126,9 +126,12 @@ class JwtAuthenticationFlowTest {
         assertFalse(claims.tokenId().isBlank());
         assertTrue(claims.expiresAt().isAfter(Instant.now()));
 
-        // 2. Sửa 1 ký tự cuối chữ ký token -> phải bị từ chối với INVALID_TOKEN
-        char lastChar = token.charAt(token.length() - 1);
-        String tamperedToken = token.substring(0, token.length() - 1) + (lastChar == 'a' ? 'b' : 'a');
+        // 2. Sửa ký tự kế cuối của chữ ký (tránh ký tự cuối cùng vì chữ ký HS256 256-bit dư 2 padding bit Base64url)
+        int tamperIndex = token.length() - 2;
+        char targetChar = token.charAt(tamperIndex);
+        String tamperedToken = token.substring(0, tamperIndex)
+                + (targetChar == 'A' ? 'B' : 'A')
+                + token.substring(tamperIndex + 1);
         BusinessException tamperedEx = assertThrows(
                 BusinessException.class,
                 () -> jwtTokenProvider.parseAndValidate(tamperedToken));
