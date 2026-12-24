@@ -17,6 +17,7 @@ import org.springframework.data.mongodb.core.mapping.Document;
  */
 @Document(collection = "order_audit_logs")
 @CompoundIndex(name = "idx_order_audit_order_created", def = "{'orderId': 1, 'createdAt': -1}")
+@CompoundIndex(name = "idx_order_audit_created_action", def = "{'createdAt': -1, 'action': 1}")
 @Getter
 @Setter
 @NoArgsConstructor

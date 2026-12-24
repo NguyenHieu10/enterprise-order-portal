@@ -13,6 +13,7 @@ import com.enterprise.portal.dto.request.OrderItemRequest;
 import com.enterprise.portal.dto.request.PlaceOrderRequest;
 import com.enterprise.portal.dto.request.RegisterRequest;
 import com.enterprise.portal.dto.response.OrderResponse;
+import com.enterprise.portal.entity.mongo.OrderAuditLog;
 import com.enterprise.portal.entity.mysql.OrderStatus;
 import com.enterprise.portal.entity.mysql.Product;
 import com.enterprise.portal.entity.mysql.ProductStatus;
@@ -38,6 +39,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -64,6 +68,7 @@ class OrderPlacementConcurrencyTest {
     private final MockMvc mockMvc;
     private final ObjectMapper objectMapper;
     private final StringRedisTemplate redisTemplate;
+    private final MongoTemplate mongoTemplate;
     private final JdbcTemplate jdbcTemplate;
 
     @Autowired
@@ -74,6 +79,7 @@ class OrderPlacementConcurrencyTest {
             MockMvc mockMvc,
             ObjectMapper objectMapper,
             StringRedisTemplate redisTemplate,
+            MongoTemplate mongoTemplate,
             JdbcTemplate jdbcTemplate) {
         this.orderService = orderService;
         this.productRepository = productRepository;
@@ -81,6 +87,7 @@ class OrderPlacementConcurrencyTest {
         this.mockMvc = mockMvc;
         this.objectMapper = objectMapper;
         this.redisTemplate = redisTemplate;
+        this.mongoTemplate = mongoTemplate;
         this.jdbcTemplate = jdbcTemplate;
     }
 
@@ -377,6 +384,13 @@ class OrderPlacementConcurrencyTest {
                 Long.class,
                 TEST_USERNAME_PREFIX + "%");
         for (Long userId : userIds) {
+            List<Long> orderIds = jdbcTemplate.queryForList(
+                    "SELECT id FROM orders WHERE customer_id = ?",
+                    Long.class,
+                    userId);
+            if (!orderIds.isEmpty()) {
+                mongoTemplate.remove(Query.query(Criteria.where("orderId").in(orderIds)), OrderAuditLog.class);
+            }
             jdbcTemplate.update("DELETE FROM orders WHERE customer_id = ?", userId);
             redisTemplate.delete("portal:auth:revoked-before:" + userId);
             Set<String> refreshKeys = redisTemplate.keys("portal:auth:refresh:" + userId + ":*");
@@ -387,6 +401,13 @@ class OrderPlacementConcurrencyTest {
             if (idempotencyKeys != null && !idempotencyKeys.isEmpty()) {
                 redisTemplate.delete(idempotencyKeys);
             }
+        }
+        List<Long> syntheticOrderIds = jdbcTemplate.queryForList(
+                "SELECT id FROM orders WHERE customer_id >= ?",
+                Long.class,
+                TEST_CUSTOMER_ID_MIN);
+        if (!syntheticOrderIds.isEmpty()) {
+            mongoTemplate.remove(Query.query(Criteria.where("orderId").in(syntheticOrderIds)), OrderAuditLog.class);
         }
         jdbcTemplate.update("DELETE FROM orders WHERE customer_id >= ?", TEST_CUSTOMER_ID_MIN);
         jdbcTemplate.update(
