@@ -32,19 +32,23 @@ import com.enterprise.portal.exception.BusinessException;
 import com.enterprise.portal.exception.ErrorCode;
 import com.enterprise.portal.exception.GlobalExceptionHandler;
 import com.enterprise.portal.repository.mysql.ProductRepository;
+import com.enterprise.portal.service.ProductCacheService;
 import com.enterprise.portal.service.ProductMapper;
 import com.enterprise.portal.service.ProductService;
 import com.enterprise.portal.service.impl.ProductServiceImpl;
 import com.enterprise.portal.util.TraceIdFilter;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.slf4j.MDC;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -179,7 +183,7 @@ class ProductCrudApiTest {
     @Test
     void createServiceTranslatesDuplicateSkuAndRaceConditionTo409() {
         ProductRepository repository = mock(ProductRepository.class);
-        ProductServiceImpl service = new ProductServiceImpl(repository, new ProductMapper());
+        ProductServiceImpl service = newProductService(repository);
         CreateProductRequest request = new CreateProductRequest(
                 "LAP-MBP-16", "MacBook Pro 16", " laptop ", new BigDecimal("1999.9"), 0);
 
@@ -216,7 +220,7 @@ class ProductCrudApiTest {
     @Test
     void adjustStockDistinguishesNotFound404AndInsufficientStock409() {
         ProductRepository repository = mock(ProductRepository.class);
-        ProductServiceImpl service = new ProductServiceImpl(repository, new ProductMapper());
+        ProductServiceImpl service = newProductService(repository);
 
         // 1. Validate biên: delta == 0 hoặc id <= 0 -> 400 VALIDATION_ERROR
         BusinessException zeroDeltaEx = assertThrows(
@@ -266,7 +270,7 @@ class ProductCrudApiTest {
     @SuppressWarnings("unchecked")
     void searchServiceRejectsNonWhitelistedSortByAndDiscontinueSetsStatus() {
         ProductRepository repository = mock(ProductRepository.class);
-        ProductServiceImpl service = new ProductServiceImpl(repository, new ProductMapper());
+        ProductServiceImpl service = newProductService(repository);
 
         // 1. Chặn sortBy ngoài whitelist (tránh nổ 500 PropertyReferenceException) và sortDir không hợp lệ
         ProductSearchRequest badSortField = new ProductSearchRequest(
@@ -330,6 +334,28 @@ class ProductCrudApiTest {
         ProductResponse discontinued = service.discontinue(5L);
         assertEquals(ProductStatus.DISCONTINUED, discontinued.status());
         verify(repository, never()).deleteById(any());
+    }
+
+    private static ProductServiceImpl newProductService(ProductRepository repository) {
+        ProductCacheService passThroughCache = new ProductCacheService() {
+            @Override
+            public Optional<ProductResponse> getOrLoad(Long productId, Supplier<Optional<ProductResponse>> dbLoader) {
+                return dbLoader.get();
+            }
+
+            @Override
+            public void evict(Long productId) {
+            }
+
+            @Override
+            public void evictAll(Collection<Long> productIds) {
+            }
+        };
+        return new ProductServiceImpl(
+                repository,
+                new ProductMapper(),
+                passThroughCache,
+                mock(ApplicationEventPublisher.class));
     }
 
     private static ProductResponse sampleResponse(Long id, String sku, int stock, ProductStatus status) {

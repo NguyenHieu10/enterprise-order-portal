@@ -13,6 +13,7 @@ import com.enterprise.portal.entity.mysql.ProductStatus;
 import com.enterprise.portal.entity.mysql.Role;
 import com.enterprise.portal.event.OrderCreatedEvent;
 import com.enterprise.portal.event.OrderStatusChangedEvent;
+import com.enterprise.portal.event.ProductCacheInvalidationEvent;
 import com.enterprise.portal.exception.BusinessException;
 import com.enterprise.portal.exception.ErrorCode;
 import com.enterprise.portal.repository.mysql.OrderRepository;
@@ -238,6 +239,8 @@ public class OrderServiceImpl implements OrderService {
                 normalizeActor(actorRole, ""),
                 MDC.get(TraceIdFilter.TRACE_ID_MDC_KEY),
                 Instant.now()));
+        // Xóa cache tồn kho cho các sản phẩm vừa được hoàn kho sau khi transaction hủy đơn commit
+        eventPublisher.publishEvent(ProductCacheInvalidationEvent.of(restoreQuantities.keySet()));
 
         return response;
     }
@@ -431,6 +434,8 @@ public class OrderServiceImpl implements OrderService {
         Order savedOrder = orderRepository.saveAndFlush(order);
         // Phát event trong transaction để OrderLifecycleEventListener chỉ chạy ở pha AFTER_COMMIT
         eventPublisher.publishEvent(buildOrderCreatedEvent(savedOrder, customerName));
+        // Xóa cache tồn kho cũ cho các sản phẩm trong đơn sau khi transaction đặt hàng commit
+        eventPublisher.publishEvent(ProductCacheInvalidationEvent.of(sortedQuantities.keySet()));
         return orderMapper.toResponse(savedOrder);
     }
 

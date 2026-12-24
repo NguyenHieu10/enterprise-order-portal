@@ -8,9 +8,11 @@ import com.enterprise.portal.dto.response.PageResponse;
 import com.enterprise.portal.dto.response.ProductResponse;
 import com.enterprise.portal.entity.mysql.Product;
 import com.enterprise.portal.entity.mysql.ProductStatus;
+import com.enterprise.portal.event.ProductCacheInvalidationEvent;
 import com.enterprise.portal.exception.BusinessException;
 import com.enterprise.portal.exception.ErrorCode;
 import com.enterprise.portal.repository.mysql.ProductRepository;
+import com.enterprise.portal.service.ProductCacheService;
 import com.enterprise.portal.service.ProductMapper;
 import com.enterprise.portal.service.ProductService;
 import jakarta.persistence.criteria.Predicate;
@@ -21,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -35,7 +38,6 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class ProductServiceImpl implements ProductService {
 
     private static final int MAX_PAGE_SIZE = 100;
@@ -43,8 +45,11 @@ public class ProductServiceImpl implements ProductService {
 
     private final ProductRepository productRepository;
     private final ProductMapper productMapper;
+    private final ProductCacheService productCacheService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
+    @Transactional(readOnly = true)
     public PageResponse<ProductResponse> search(ProductSearchRequest request) {
         ProductSearchRequest safeRequest = request != null
             ? request
@@ -65,11 +70,18 @@ public class ProductServiceImpl implements ProductService {
 
     @Override
     public ProductResponse getById(Long id) {
-        return productMapper.toResponse(findProductOrThrow(id));
+        // Không gắn @Transactional ở đây để Redis cache hit hoàn tất với 0 kết nối HikariCP
+        requireValidId(id);
+        return productCacheService.getOrLoad(
+                        id,
+                        () -> productRepository.findById(id).map(productMapper::toResponse))
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.PRODUCT_NOT_FOUND,
+                        "Product not found with id: " + id));
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public ProductResponse create(CreateProductRequest request) {
         if (request == null) {
             throw new IllegalArgumentException("request must not be null");
@@ -83,6 +95,8 @@ public class ProductServiceImpl implements ProductService {
         try {
             // Dùng saveAndFlush để ép INSERT chạy ngay trong try/catch, bắt kịp Race Condition trùng UNIQUE SKU
             Product saved = productRepository.saveAndFlush(product);
+            // Xóa mọi null-marker cũ (nếu có) sau khi commit để request tiếp theo đọc ngay sản phẩm mới
+            eventPublisher.publishEvent(ProductCacheInvalidationEvent.of(saved.getId()));
             return productMapper.toResponse(saved);
         } catch (DataIntegrityViolationException ex) {
             throw new BusinessException(ErrorCode.DUPLICATE_SKU, "Product SKU already exists: " + normalizedSku, ex);
@@ -90,7 +104,7 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public ProductResponse update(Long id, UpdateProductRequest request) {
         if (request == null) {
             throw new IllegalArgumentException("request must not be null");
@@ -101,11 +115,12 @@ public class ProductServiceImpl implements ProductService {
         }
         productMapper.applyUpdate(product, request);
         Product saved = productRepository.save(product);
+        eventPublisher.publishEvent(ProductCacheInvalidationEvent.of(saved.getId()));
         return productMapper.toResponse(saved);
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public ProductResponse adjustStock(Long id, AdjustStockRequest request) {
         requireValidId(id);
         if (request == null || request.delta() == null) {
@@ -131,16 +146,18 @@ public class ProductServiceImpl implements ProductService {
             throw new BusinessException(ErrorCode.INSUFFICIENT_STOCK, "Insufficient stock for product id: " + id);
         }
 
+        eventPublisher.publishEvent(ProductCacheInvalidationEvent.of(id));
         return productMapper.toResponse(findProductOrThrow(id));
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public ProductResponse discontinue(Long id) {
         // Soft-delete sang DISCONTINUED để bảo toàn lịch sử order_items thay vì xóa cứng khỏi MySQL
         Product product = findProductOrThrow(id);
         product.setStatus(ProductStatus.DISCONTINUED);
         Product saved = productRepository.save(product);
+        eventPublisher.publishEvent(ProductCacheInvalidationEvent.of(saved.getId()));
         return productMapper.toResponse(saved);
     }
 
