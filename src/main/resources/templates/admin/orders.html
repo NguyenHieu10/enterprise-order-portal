@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{admin/fragments/layout :: head('Orders & Audit Logs')}"></head>
+<body class="portal-body d-flex">
+
+<aside th:replace="~{admin/fragments/layout :: sidebar('orders')}"></aside>
+
+<div class="flex-grow-1 d-flex flex-column">
+    <header th:replace="~{admin/fragments/layout :: topbar('Orders & Audit Logs')}"></header>
+
+    <main class="p-4">
+        <div class="card border-0 shadow-sm">
+            <div class="card-body">
+                <h2 class="h6 fw-semibold mb-2">Order Operations &amp; Audit Trail</h2>
+                <p class="text-muted small mb-0">
+                    Interactive order pagination, status transitions, cancellation, and MongoDB audit logs powered by jQuery AJAX.
+                </p>
+            </div>
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{admin/fragments/layout :: scripts}"></th:block>
+</body>
+</html>

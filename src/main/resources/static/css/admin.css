@@ -1,0 +1,44 @@
+:root {
+    --portal-sidebar-bg: #0f172a;
+    --portal-sidebar-hover: #1e293b;
+    --portal-accent: #2563eb;
+    --portal-surface: #f8fafc;
+}
+
+body.portal-body {
+    background-color: var(--portal-surface);
+    min-height: 100vh;
+}
+
+.portal-sidebar {
+    width: 248px;
+    min-height: 100vh;
+    background-color: var(--portal-sidebar-bg);
+    color: #e2e8f0;
+}
+
+.portal-sidebar .nav-link {
+    color: #cbd5e1;
+    border-radius: 0.5rem;
+    padding: 0.65rem 0.9rem;
+    font-weight: 500;
+}
+
+.portal-sidebar .nav-link:hover,
+.portal-sidebar .nav-link.active {
+    background-color: var(--portal-sidebar-hover);
+    color: #ffffff;
+}
+
+.portal-kpi-card {
+    border: 1px solid #e2e8f0;
+    border-radius: 0.75rem;
+    background-color: #ffffff;
+}
+
+.portal-login-card {
+    max-width: 420px;
+    width: 100%;
+    border: 1px solid #e2e8f0;
+    border-radius: 0.85rem;
+}

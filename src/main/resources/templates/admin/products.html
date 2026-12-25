@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{admin/fragments/layout :: head('Products & Inventory')}"></head>
+<body class="portal-body d-flex">
+
+<aside th:replace="~{admin/fragments/layout :: sidebar('products')}"></aside>
+
+<div class="flex-grow-1 d-flex flex-column">
+    <header th:replace="~{admin/fragments/layout :: topbar('Products & Inventory')}"></header>
+
+    <main class="p-4">
+        <div class="card border-0 shadow-sm">
+            <div class="card-body">
+                <h2 class="h6 fw-semibold mb-2">Product Catalog &amp; Stock Management</h2>
+                <p class="text-muted small mb-0">
+                    Interactive filtering, stock adjustment, and dynamic specifications powered by jQuery AJAX.
+                </p>
+            </div>
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{admin/fragments/layout :: scripts}"></th:block>
+</body>
+</html>
