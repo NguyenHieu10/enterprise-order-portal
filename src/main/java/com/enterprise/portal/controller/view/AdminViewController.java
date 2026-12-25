@@ -104,6 +104,7 @@ public class AdminViewController {
         model.addAttribute("activePage", activePage);
         model.addAttribute("pageTitle", pageTitle);
         model.addAttribute("currentUserDisplayName", resolveDisplayName(principal));
+        model.addAttribute("isAdmin", principal != null && principal.getRoleCodes().contains(Role.ROLE_ADMIN));
     }
 
     private long countAuditLogsSafely() {
