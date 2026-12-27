@@ -16,6 +16,9 @@ import com.enterprise.portal.security.PortalUserDetails;
 import com.enterprise.portal.service.OrderIdempotencyService;
 import com.enterprise.portal.service.OrderQueryService;
 import com.enterprise.portal.service.OrderService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -38,6 +41,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/v1/orders")
+@Tag(name = "Orders", description = "Idempotent order placement, lifecycle transitions, and atomic cancellation")
 @RequiredArgsConstructor
 public class OrderController {
 
@@ -49,7 +53,14 @@ public class OrderController {
     @PreAuthorize("hasAnyRole('CUSTOMER', 'STAFF', 'ADMIN')")
     @RateLimit(maxRequests = 30, windowSeconds = 60, key = "orders.place", keyBy = RateLimit.KeyStrategy.USER_OR_IP)
     @LogExecutionTime(warnThresholdMs = 500, operation = "orders.place")
+    @Operation(
+            summary = "Place a new order idempotently",
+            description = "Requires the Idempotency-Key header (Redis SET NX EX) and deducts inventory atomically without overselling.")
     public ResponseEntity<ApiResponse<OrderResponse>> placeOrder(
+            @Parameter(
+                    description = "Unique idempotency key (8-64 chars, [A-Za-z0-9._-])",
+                    required = true,
+                    example = "ord-20261227-0001")
             @RequestHeader(name = OrderIdempotencyService.IDEMPOTENCY_KEY_HEADER, required = false)
             String idempotencyKey,
             @Valid @RequestBody PlaceOrderRequest request,
@@ -74,6 +85,7 @@ public class OrderController {
     @PreAuthorize("hasAnyRole('ADMIN', 'STAFF')")
     @RateLimit(maxRequests = 60, windowSeconds = 60, key = "orders.list", keyBy = RateLimit.KeyStrategy.IP)
     @LogExecutionTime(warnThresholdMs = 300, operation = "orders.search")
+    @Operation(summary = "Search and paginate orders", description = "Uses two-step pagination to avoid N+1 queries and in-memory pagination.")
     public ApiResponse<PageResponse<OrderResponse>> searchOrders(@Valid @ModelAttribute OrderSearchRequest request) {
         return ApiResponse.ok(orderQueryService.searchOrders(request));
     }
@@ -81,6 +93,7 @@ public class OrderController {
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN', 'STAFF')")
     @LogExecutionTime(warnThresholdMs = 200, operation = "orders.detail")
+    @Operation(summary = "Get order detail by ID")
     public ApiResponse<OrderResponse> getOrder(@PathVariable Long id) {
         return ApiResponse.ok(orderQueryService.getById(id));
     }
@@ -88,6 +101,7 @@ public class OrderController {
     @GetMapping("/code/{orderCode}")
     @PreAuthorize("hasAnyRole('ADMIN', 'STAFF')")
     @LogExecutionTime(warnThresholdMs = 200, operation = "orders.detailByCode")
+    @Operation(summary = "Get order detail by order code")
     public ApiResponse<OrderResponse> getOrderByCode(@PathVariable String orderCode) {
         return ApiResponse.ok(orderQueryService.getByOrderCode(orderCode));
     }
@@ -95,6 +109,7 @@ public class OrderController {
     @PatchMapping("/{id}/status")
     @PreAuthorize("hasAnyRole('ADMIN', 'STAFF')")
     @LogExecutionTime(warnThresholdMs = 300, operation = "orders.updateStatus")
+    @Operation(summary = "Advance order lifecycle status")
     public ApiResponse<OrderResponse> updateOrderStatus(
             @PathVariable Long id,
             @Valid @RequestBody UpdateOrderStatusRequest request,
@@ -110,6 +125,7 @@ public class OrderController {
     @PostMapping("/{id}/cancel")
     @PreAuthorize("hasAnyRole('CUSTOMER', 'STAFF', 'ADMIN')")
     @LogExecutionTime(warnThresholdMs = 300, operation = "orders.cancel")
+    @Operation(summary = "Cancel an order and restore stock atomically")
     public ApiResponse<OrderResponse> cancelOrder(
             @PathVariable Long id,
             @Valid @RequestBody(required = false) CancelOrderRequest request,

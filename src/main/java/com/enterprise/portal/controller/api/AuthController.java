@@ -12,6 +12,10 @@ import com.enterprise.portal.exception.ErrorCode;
 import com.enterprise.portal.security.JwtAuthenticationFilter;
 import com.enterprise.portal.security.PortalUserDetails;
 import com.enterprise.portal.service.AuthService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -32,12 +36,15 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/v1/auth")
+@Tag(name = "Authentication", description = "User registration, stateless JWT lifecycle, and account locking")
 @RequiredArgsConstructor
 public class AuthController {
 
     private final AuthService authService;
 
     @PostMapping("/register")
+    @Operation(summary = "Register a new customer account", description = "Public endpoint creating a customer account with BCrypt password hashing.")
+    @SecurityRequirements
     public ResponseEntity<ApiResponse<UserProfileResponse>> register(@Valid @RequestBody RegisterRequest request) {
         UserProfileResponse created = authService.register(request);
         return ResponseEntity.status(HttpStatus.CREATED)
@@ -45,6 +52,8 @@ public class AuthController {
     }
 
     @PostMapping("/login")
+    @Operation(summary = "Authenticate and issue JWT tokens", description = "Public endpoint returning short-lived access token and rotatable refresh token.")
+    @SecurityRequirements
     public ResponseEntity<ApiResponse<AuthTokenResponse>> login(@Valid @RequestBody LoginRequest request) {
         AuthTokenResponse tokenResponse = authService.login(request);
         return ResponseEntity.ok(
@@ -52,13 +61,17 @@ public class AuthController {
     }
 
     @PostMapping("/refresh")
+    @Operation(summary = "Rotate refresh token", description = "Public endpoint exchanging a valid refresh token for a fresh token pair.")
+    @SecurityRequirements
     public ResponseEntity<ApiResponse<AuthTokenResponse>> refresh(@Valid @RequestBody RefreshTokenRequest request) {
         AuthTokenResponse tokenResponse = authService.refresh(request);
         return ResponseEntity.ok(ApiResponse.ok(tokenResponse, "Token refreshed successfully"));
     }
 
     @PostMapping("/logout")
+    @Operation(summary = "Logout and revoke active tokens", description = "Blacklists the current access token in Redis for its remaining TTL and revokes the refresh token.")
     public ResponseEntity<ApiResponse<Void>> logout(
+            @Parameter(hidden = true)
             @RequestHeader(name = JwtAuthenticationFilter.AUTHORIZATION_HEADER, required = false)
             String authorizationHeader,
             @RequestBody(required = false) LogoutRequest request) {
@@ -75,6 +88,7 @@ public class AuthController {
 
     @PostMapping("/users/{userId}/lock")
     @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Lock a user account", description = "ADMIN-only endpoint locking an account in MySQL and revoking all issued JWTs via Redis.")
     public ResponseEntity<ApiResponse<UserProfileResponse>> lockUserAccount(
             @PathVariable Long userId,
             @AuthenticationPrincipal PortalUserDetails actor) {
@@ -86,6 +100,7 @@ public class AuthController {
     }
 
     @GetMapping("/me")
+    @Operation(summary = "Get current authenticated user profile")
     public ResponseEntity<ApiResponse<UserProfileResponse>> currentUser(
             @AuthenticationPrincipal PortalUserDetails principal) {
         if (principal == null) {

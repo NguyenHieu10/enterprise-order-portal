@@ -10,6 +10,8 @@ import com.enterprise.portal.dto.response.ApiResponse;
 import com.enterprise.portal.dto.response.PageResponse;
 import com.enterprise.portal.dto.response.ProductResponse;
 import com.enterprise.portal.service.ProductService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -31,6 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/v1/products")
+@Tag(name = "Products", description = "Catalog product search, CRUD, Redis Cache-Aside detail lookup, and atomic stock adjustments")
 @RequiredArgsConstructor
 public class ProductController {
 
@@ -39,12 +42,14 @@ public class ProductController {
     @GetMapping
     @RateLimit(maxRequests = 60, windowSeconds = 60, key = "products.list", keyBy = RateLimit.KeyStrategy.IP)
     @LogExecutionTime(warnThresholdMs = 300, operation = "products.search")
+    @Operation(summary = "Search and paginate products")
     public ApiResponse<PageResponse<ProductResponse>> searchProducts(@Valid @ModelAttribute ProductSearchRequest request) {
         return ApiResponse.ok(productService.search(request));
     }
 
     @GetMapping("/{id}")
     @LogExecutionTime(warnThresholdMs = 200, operation = "products.detail")
+    @Operation(summary = "Get product detail by ID", description = "Served via Redis Cache-Aside with anti-penetration, TTL jitter, and single-flight protection.")
     public ApiResponse<ProductResponse> getProduct(@PathVariable Long id) {
         return ApiResponse.ok(productService.getById(id));
     }
@@ -53,6 +58,7 @@ public class ProductController {
     @PreAuthorize("hasAnyRole('ADMIN', 'STAFF')")
     @RateLimit(maxRequests = 20, windowSeconds = 60, key = "products.create", keyBy = RateLimit.KeyStrategy.USER_OR_IP)
     @LogExecutionTime(warnThresholdMs = 300, operation = "products.create")
+    @Operation(summary = "Create a new product")
     public ResponseEntity<ApiResponse<ProductResponse>> createProduct(@Valid @RequestBody CreateProductRequest request) {
         ProductResponse created = productService.create(request);
         return ResponseEntity.status(HttpStatus.CREATED)
@@ -62,6 +68,7 @@ public class ProductController {
     @PutMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN', 'STAFF')")
     @LogExecutionTime(warnThresholdMs = 300, operation = "products.update")
+    @Operation(summary = "Update product metadata")
     public ApiResponse<ProductResponse> updateProduct(
             @PathVariable Long id,
             @Valid @RequestBody UpdateProductRequest request) {
@@ -72,6 +79,7 @@ public class ProductController {
     @PreAuthorize("hasAnyRole('ADMIN', 'STAFF')")
     @RateLimit(maxRequests = 30, windowSeconds = 60, key = "products.adjustStock", keyBy = RateLimit.KeyStrategy.USER_OR_IP)
     @LogExecutionTime(warnThresholdMs = 300, operation = "products.adjustStock")
+    @Operation(summary = "Adjust product stock atomically")
     public ApiResponse<ProductResponse> adjustStock(
             @PathVariable Long id,
             @Valid @RequestBody AdjustStockRequest request) {
@@ -82,6 +90,7 @@ public class ProductController {
     @DeleteMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
     @LogExecutionTime(warnThresholdMs = 300, operation = "products.discontinue")
+    @Operation(summary = "Discontinue a product", description = "ADMIN-only soft-delete transitioning product status to DISCONTINUED.")
     public ApiResponse<ProductResponse> discontinueProduct(@PathVariable Long id) {
         return ApiResponse.ok(productService.discontinue(id), "Product discontinued successfully");
     }

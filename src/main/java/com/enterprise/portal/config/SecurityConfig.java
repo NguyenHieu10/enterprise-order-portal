@@ -25,8 +25,8 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 
 /**
- * Dual Spring Security 7 configuration isolating stateless JWT REST APIs ({@code /api/**})
- * from stateful, CSRF-protected Thymeleaf Backoffice views ({@code /admin/**}).
+ * Triple Spring Security 7 configuration isolating stateless JWT REST APIs ({@code /api/**}),
+ * Zero-Trust Actuator endpoints ({@code /actuator/**}), and stateful CSRF-protected Backoffice views ({@code /admin/**}).
  */
 @Configuration
 @EnableWebSecurity
@@ -79,6 +79,39 @@ public class SecurityConfig {
 
     @Bean
     @Order(2)
+    public SecurityFilterChain actuatorSecurityFilterChain(HttpSecurity http) throws Exception {
+        // Cô lập /actuator/** bằng Stateless JWT + Zero Trust (denyAll mặc định) để tránh redirect 302 và chặn endpoint nhạy cảm
+        http
+                .securityMatcher("/actuator/**")
+                .csrf(AbstractHttpConfigurer::disable)
+                .formLogin(AbstractHttpConfigurer::disable)
+                .httpBasic(AbstractHttpConfigurer::disable)
+                .logout(AbstractHttpConfigurer::disable)
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint(authenticationEntryPoint)
+                        .accessDeniedHandler(accessDeniedHandler))
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(
+                                "/actuator/health",
+                                "/actuator/health/liveness",
+                                "/actuator/health/readiness")
+                        .permitAll()
+                        .requestMatchers(
+                                "/actuator/info",
+                                "/actuator/metrics",
+                                "/actuator/metrics/**")
+                        .hasRole("ADMIN")
+                        .anyRequest()
+                        .denyAll())
+                .addFilterBefore(
+                        new JwtAuthenticationFilter(jwtTokenProvider, tokenBlacklistService),
+                        UsernamePasswordAuthenticationFilter.class);
+        return http.build();
+    }
+
+    @Bean
+    @Order(3)
     public SecurityFilterChain webSecurityFilterChain(HttpSecurity http) throws Exception {
         // Giữ CSRF mặc định để bảo vệ mọi form stateful (/admin/login, /admin/logout) và jQuery AJAX
         http
@@ -93,7 +126,6 @@ public class SecurityConfig {
                                 "/admin/403",
                                 "/css/**",
                                 "/js/**",
-                                "/actuator/health",
                                 "/v3/api-docs/**",
                                 "/swagger-ui/**",
                                 "/swagger-ui.html")

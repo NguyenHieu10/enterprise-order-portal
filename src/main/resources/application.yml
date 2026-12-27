@@ -67,3 +67,34 @@ logging:
   level:
     com.enterprise.portal: DEBUG
     org.hibernate.SQL: DEBUG
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when_authorized
+      roles: ADMIN
+      status:
+        order: down,out-of-service,degraded,up,unknown
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    name: Enterprise Order Portal
+    version: 0.0.1-SNAPSHOT
+    description: Polyglot Enterprise Order, Inventory, and Backoffice Portal (MySQL 8.0, MongoDB 7.0, Redis 7.2)
+
+springdoc:
+  paths-to-match: /api/v1/**
+  default-produces-media-type: application/json
+  swagger-ui:
+    persist-authorization: true
+    tags-sorter: alpha
+    operations-sorter: method
