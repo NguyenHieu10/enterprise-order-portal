@@ -14,9 +14,19 @@ spring:
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
       pool-name: OrderPortalHikariPool
+      # Fixed-size pool (minimum-idle == maximum-pool-size) tránh độ trễ mở kết nối mới khi traffic tăng đột biến
       maximum-pool-size: 10
-      minimum-idle: 5
-      connection-timeout: 20000
+      minimum-idle: 10
+      connection-timeout: 5000
+      # Luôn đặt max-lifetime nhỏ hơn MySQL wait_timeout (mặc định 28800s) để không dùng nhầm socket đã bị DB đóng
+      max-lifetime: 1740000
+      keepalive-time: 300000
+      leak-detection-threshold: 10000
+      data-source-properties:
+        cachePrepStmts: true
+        prepStmtCacheSize: 250
+        prepStmtCacheSqlLimit: 2048
+        useServerPrepStmts: true
 
   # 2. Cấu hình Flyway Migration (Single Source of Truth cho MySQL Schema)
   flyway:
@@ -84,6 +94,14 @@ management:
   info:
     env:
       enabled: true
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+      percentiles:
+        http.server.requests: 0.5, 0.95, 0.99
+      slo:
+        http.server.requests: 50ms, 200ms, 500ms, 1s
 
 info:
   app:
