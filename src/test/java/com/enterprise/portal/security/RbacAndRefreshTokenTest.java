@@ -255,7 +255,7 @@ class RbacAndRefreshTokenTest {
         String newRedisKey = RedisKeys.authRefreshTokenKey(newClaims.userId(), newClaims.tokenId());
 
         assertNotEquals(oldClaims.tokenId(), newClaims.tokenId());
-        // Key cũ đã bị xóa nguyên tử trên Redis, key mới đã tồn tại với TTL > 0
+        // Key cũ đã bị xóa atomic trên Redis, key mới đã tồn tại với TTL > 0
         assertFalse(Boolean.TRUE.equals(redisTemplate.hasKey(oldRedisKey)));
         assertTrue(Boolean.TRUE.equals(redisTemplate.hasKey(newRedisKey)));
         Long newTtl = redisTemplate.getExpire(newRedisKey);

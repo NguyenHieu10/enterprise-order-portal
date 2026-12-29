@@ -168,7 +168,7 @@ class OrderPlacementConcurrencyTest {
         assertEquals(0, outcome.concurrentConflictCount());
         assertTrue(outcome.unexpectedErrors().isEmpty(), () -> "Unexpected errors: " + outcome.unexpectedErrors());
 
-        // Rollback nguyên tử: đơn thất bại ở B không làm trừ hụt kho của A (A còn đúng 20 - 6 = 14)
+        // Rollback toàn bộ transaction: đơn thất bại ở B không làm trừ hụt kho của A (A còn đúng 20 - 6 = 14)
         Product reloadedA = productRepository.findById(productA.getId()).orElseThrow();
         Product reloadedB = productRepository.findById(productB.getId()).orElseThrow();
         assertEquals(14, reloadedA.getStock());
@@ -177,7 +177,7 @@ class OrderPlacementConcurrencyTest {
         assertEquals(ProductStatus.OUT_OF_STOCK, reloadedB.getStatus());
         assertEquals(6L, countOrdersInCustomerRange(903_000L, 903_099L));
 
-        // Kiểm chứng rollback nguyên tử đa sản phẩm trên chiến lược mặc định ATOMIC_CONDITIONAL_UPDATE:
+        // Kiểm chứng rollback toàn bộ giao dịch đa sản phẩm trên chiến lược mặc định ATOMIC_CONDITIONAL_UPDATE:
         // Đơn mua [A (còn 14), B (đã hết 0)] thất bại ở B -> kho A vẫn giữ nguyên 14, không bị trừ hụt
         PlaceOrderRequest atomicRollbackReq = new PlaceOrderRequest(List.of(
                 new OrderItemRequest(productA.getId(), 2),
@@ -278,7 +278,7 @@ class OrderPlacementConcurrencyTest {
         assertEquals(1, productRepository.findById(product.getId()).orElseThrow().getStock());
         assertTrue(orderRepository.count() >= 1L);
 
-        // 3. ROLE_CUSTOMER gọi GET /api/v1/orders vẫn bị chặn 403 FORBIDDEN (không làm vỡ RBAC Bài 5.2)
+        // 3. ROLE_CUSTOMER gọi GET /api/v1/orders vẫn bị chặn 403 FORBIDDEN theo đúng quy tắc RBAC
         mockMvc.perform(get("/api/v1/orders")
                         .header(JwtAuthenticationFilter.AUTHORIZATION_HEADER, "Bearer " + accessToken))
                 .andExpect(status().isForbidden())

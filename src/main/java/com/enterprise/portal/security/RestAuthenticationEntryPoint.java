@@ -40,6 +40,7 @@ public class RestAuthenticationEntryPoint implements AuthenticationEntryPoint {
         if (response.isCommitted()) {
             return;
         }
+        // filter security chạy ngoài DispatcherServlet nên ghi trực tiếp ApiResponse JSON thay vì qua GlobalExceptionHandler
         response.setStatus(ErrorCode.UNAUTHORIZED.getHttpStatus().value());
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType("application/json;charset=UTF-8");

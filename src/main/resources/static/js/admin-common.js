@@ -48,6 +48,7 @@
             $.ajaxSetup({
                 beforeSend: function (xhr, settings) {
                     const method = (settings.type || settings.method || "GET").toUpperCase();
+                    // chỉ gắn CSRF token cho request thay đổi dữ liệu cùng origin để tránh rò token sang domain ngoài
                     if (!safeMethods.test(method) && !settings.crossDomain) {
                         xhr.setRequestHeader(csrfHeader, csrfToken);
                     }
@@ -62,6 +63,7 @@
             if (!forceRefresh && inMemoryAccessToken) {
                 return $.Deferred().resolve(inMemoryAccessToken).promise();
             }
+            // gom các request song song vào chung 1 promise (single-flight) tránh gọi trùng POST /admin/session-token
             if (pendingTokenPromise) {
                 return pendingTokenPromise;
             }
@@ -118,6 +120,7 @@
                         deferred.resolve(data, textStatus, jqXHR);
                     })
                     .fail(function (jqXHR, textStatus, errorThrown) {
+                        // tự xin lại Access Token mới và retry đúng 1 lần khi gặp 401 để tránh vòng lặp vô hạn
                         if (jqXHR && jqXHR.status === 401 && !hasRetried) {
                             inMemoryAccessToken = null;
                             PortalAdmin.ensureAccessToken(true)

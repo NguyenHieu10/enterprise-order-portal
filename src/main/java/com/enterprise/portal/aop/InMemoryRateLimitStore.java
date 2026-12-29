@@ -22,6 +22,7 @@ public class InMemoryRateLimitStore implements RateLimitStore {
     private final AtomicBoolean evicting = new AtomicBoolean(false);
     private volatile long lastAutoEvictNanos;
 
+    // chỉ định constructor mặc định cho Spring vì class có thêm constructor nhận fake clock cho test
     @Autowired
     public InMemoryRateLimitStore() {
         this(System::nanoTime);
@@ -51,7 +52,7 @@ public class InMemoryRateLimitStore implements RateLimitStore {
         long windowNanos = window.toNanos();
         AtomicBoolean allowed = new AtomicBoolean(false);
 
-        // Thực hiện kiểm tra hết hạn và tăng bộ đếm nguyên tử trong compute() để chặn Race Condition TOCTOU
+        // kiểm tra hết hạn và tăng bộ đếm atomic trong compute() để chặn TOCTOU race condition
         this.store.compute(rateLimitKey, (key, existing) -> {
             if (existing == null || isExpired(nowNanos, existing.expiresAtNanos())) {
                 allowed.set(true);

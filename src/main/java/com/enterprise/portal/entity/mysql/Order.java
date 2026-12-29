@@ -137,7 +137,7 @@ public class Order {
         return getId() != null && Objects.equals(getId(), other.getId());
     }
 
-    // Constant per persistent class so hash buckets remain stable across Transient -> Managed transitions.
+    // giữ hashCode cố định theo class để không bị trượt bucket HashSet khi entity chuyển Transient -> Managed
     @Override
     public final int hashCode() {
         return this instanceof HibernateProxy proxy

@@ -58,6 +58,7 @@ public class JwtTokenProvider {
         } catch (DecodingException | IllegalArgumentException ex) {
             throw new IllegalArgumentException("JWT secret must be valid Base64", ex);
         }
+        // RFC 7518 yêu cầu khóa HS256 tối thiểu 256-bit (32 byte) để chống brute-force chữ ký
         if (keyBytes.length < MIN_SECRET_KEY_BYTES) {
             throw new IllegalArgumentException("JWT secret must be at least 32 bytes for HS256");
         }
@@ -117,6 +118,7 @@ public class JwtTokenProvider {
         Instant now = Instant.now();
         Instant expiresAt = now.plusMillis(jwtProperties.refreshTokenExpirationMs());
 
+        // refresh token không nhúng roles vì luồng refresh luôn đọc lại quyền mới nhất từ MySQL
         return Jwts.builder()
                 .id(tokenId.strip())
                 .issuer(jwtProperties.issuer().strip())
@@ -185,6 +187,7 @@ public class JwtTokenProvider {
                 throw new BusinessException(ErrorCode.INVALID_TOKEN);
             }
 
+            // JJWT giải mã số nhỏ thành Integer thay vì Long nên kiểm tra qua Number trước khi gọi longValue()
             Object userIdClaim = claims.get(CLAIM_USER_ID);
             if (!(userIdClaim instanceof Number userIdNumber)) {
                 throw new BusinessException(ErrorCode.INVALID_TOKEN);

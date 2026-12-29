@@ -40,7 +40,7 @@ public class OrderItem {
     @JoinColumn(name = "order_id", nullable = false)
     private Order order;
 
-    // Kept as a logical reference instead of @ManyToOne Product so historical order lines stay decoupled from catalog edits.
+    // giữ productId dạng tham chiếu logic thay vì @ManyToOne Product để hóa đơn cũ tách biệt khỏi thay đổi danh mục
     @Column(name = "product_id", nullable = false)
     private Long productId;
 
@@ -90,7 +90,7 @@ public class OrderItem {
         return getId() != null && Objects.equals(getId(), other.getId());
     }
 
-    // Constant per persistent class so hash buckets remain stable across Transient -> Managed transitions.
+    // giữ hashCode cố định theo class để không bị trượt bucket HashSet khi entity chuyển Transient -> Managed
     @Override
     public final int hashCode() {
         return this instanceof HibernateProxy proxy
@@ -98,7 +98,7 @@ public class OrderItem {
                 : getClass().hashCode();
     }
 
-    // Excludes lazy `order` association to prevent LazyInitializationException when logging.
+    // bỏ qua quan hệ lazy order trong toString để tránh LazyInitializationException khi ghi log
     @Override
     public String toString() {
         return "OrderItem{id=" + id

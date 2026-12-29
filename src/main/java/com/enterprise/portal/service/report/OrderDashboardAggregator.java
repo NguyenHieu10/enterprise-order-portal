@@ -80,6 +80,7 @@ public class OrderDashboardAggregator {
         if (sourceTimeout == null || sourceTimeout.isZero() || sourceTimeout.isNegative()) {
             throw new IllegalArgumentException("sourceTimeout must be positive");
         }
+        // dùng CopyOnWriteArrayList vì 3 nhánh CompletableFuture có thể ghi degraded đồng thời từ nhiều thread
         List<String> failedSources = new CopyOnWriteArrayList<>();
         CompletableFuture<OrderSummaryReport> mysqlFuture = executeWithFallback(
                 SOURCE_MYSQL,

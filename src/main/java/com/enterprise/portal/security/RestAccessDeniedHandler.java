@@ -43,6 +43,7 @@ public class RestAccessDeniedHandler implements AccessDeniedHandler {
         if (response.isCommitted()) {
             return;
         }
+        // filter security chạy ngoài DispatcherServlet nên ghi trực tiếp ApiResponse JSON thay vì qua GlobalExceptionHandler
         response.setStatus(ErrorCode.FORBIDDEN.getHttpStatus().value());
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType("application/json;charset=UTF-8");

@@ -8,7 +8,7 @@ public interface OrderAuditWriter {
 
     void writeAudit(OrderCreatedEvent event);
 
-    // Giữ default method để không phá @FunctionalInterface và các lambda/mock ở bộ test trước
+    // giữ default method để tương thích ngược với @FunctionalInterface và các implementation chỉ xử lý sự kiện tạo đơn
     default void writeStatusChangeAudit(OrderStatusChangedEvent event) {
     }
 }

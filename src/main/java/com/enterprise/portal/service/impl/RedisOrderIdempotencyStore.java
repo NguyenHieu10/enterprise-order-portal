@@ -31,7 +31,7 @@ public class RedisOrderIdempotencyStore implements OrderIdempotencyStore {
         }
         String key = RedisKeys.orderIdempotencyKey(scopedKey);
         String payload = objectMapper.writeValueAsString(inProgressRecord);
-        // Dùng setIfAbsent (SET NX EX nguyên tử) thay vì hasKey() + set() để triệt tiêu TOCTOU Race Condition
+        // dùng setIfAbsent (atomic SET NX EX) thay vì hasKey() + set() để triệt tiêu TOCTOU race condition
         return Boolean.TRUE.equals(redisTemplate.opsForValue().setIfAbsent(key, payload, lockTtl));
     }
 
@@ -55,6 +55,7 @@ public class RedisOrderIdempotencyStore implements OrderIdempotencyStore {
         }
         String key = RedisKeys.orderIdempotencyKey(scopedKey);
         String payload = objectMapper.writeValueAsString(completedRecord);
+        // ghi đè bản ghi IN_PROGRESS (30s) sang COMPLETED với TTL 24h để phục vụ idempotent replay
         redisTemplate.opsForValue().set(key, payload, retentionTtl);
     }
 

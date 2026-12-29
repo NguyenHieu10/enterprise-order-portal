@@ -63,7 +63,7 @@ public final class RedisKeys {
             throw new IllegalArgumentException(fieldName + " must not be null or blank");
         }
         String normalized = value.strip();
-        // Reject internal whitespace so generated keys stay safe for redis-cli, Lua scripts, and monitoring tools.
+        // chặn khoảng trắng bên trong để key an toàn cho redis-cli và Lua script
         if (normalized.chars().anyMatch(Character::isWhitespace)) {
             throw new IllegalArgumentException(fieldName + " must not contain whitespace");
         }

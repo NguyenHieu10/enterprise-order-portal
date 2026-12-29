@@ -146,7 +146,7 @@ public class AuthServiceImpl implements AuthService {
 
         JwtClaimsPayload claims = jwtTokenProvider.parseRefreshToken(request.refreshToken());
 
-        // Tiêu hủy nguyên tử refresh token cũ trước khi phát hành cặp mới để chặn replay/race condition
+        // tiêu hủy atomic refresh token cũ trước khi phát hành cặp mới để chặn replay/race condition
         boolean consumed = refreshTokenStore.consume(claims.userId(), claims.tokenId());
         if (!consumed) {
             throw new BusinessException(ErrorCode.INVALID_TOKEN, "Refresh token has been revoked or already used");

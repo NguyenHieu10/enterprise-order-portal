@@ -189,6 +189,7 @@ public class OrderServiceImpl implements OrderService {
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ORDER_NOT_FOUND, "Order not found: " + orderId));
 
+        // chặn IDOR phía server: CUSTOMER chỉ được hủy đơn do chính mình tạo
         if (!privilegedActor && !order.getCustomerId().equals(actorUserId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "You are not allowed to cancel this order");
         }
@@ -264,7 +265,7 @@ public class OrderServiceImpl implements OrderService {
                         ProductStatus.OUT_OF_STOCK,
                         now);
                 if (updatedRows == 0) {
-                    // Ném BusinessException làm rollback nguyên tử toàn bộ các sản phẩm đã trừ trước đó trong cùng đơn
+                    // ném BusinessException để rollback toàn bộ các sản phẩm đã trừ trước đó trong cùng đơn
                     throw resolveAtomicDeductionFailure(productId);
                 }
             }
@@ -278,6 +279,7 @@ public class OrderServiceImpl implements OrderService {
             Long customerId,
             String customerName) {
         return executeInTransaction(() -> {
+            // khóa độc quyền (SELECT ... FOR UPDATE ORDER BY id ASC) giữ thứ tự productId tăng dần chống Deadlock
             List<Product> lockedProducts = productRepository.findAllByIdInForUpdate(sortedQuantities.keySet());
             Map<Long, Product> productMap = toProductMap(lockedProducts);
 
@@ -293,6 +295,7 @@ public class OrderServiceImpl implements OrderService {
             Long customerId,
             String customerName) {
         RuntimeException lastConflict = null;
+        // mỗi lần retry mở transaction độc lập để đọc lại @Version mới nhất từ MySQL thay vì dùng L1 cache cũ
         for (int attempt = 1; attempt <= MAX_OPTIMISTIC_RETRIES; attempt++) {
             try {
                 return executeInTransaction(() -> {

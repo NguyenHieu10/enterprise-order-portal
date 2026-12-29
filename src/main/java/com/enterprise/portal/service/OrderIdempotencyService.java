@@ -55,6 +55,7 @@ public class OrderIdempotencyService {
         String scopedKey = customerId + ":" + validatedKey;
         String requestHash = computeCanonicalRequestHash(customerId, request.items());
 
+        // khóa tạm 30s (IN_PROGRESS) để chặn 2 request trùng key chạy song song trước khi MySQL commit
         boolean acquired = idempotencyStore.tryAcquire(
                 scopedKey,
                 IdempotencyRecord.inProgress(requestHash),
@@ -77,6 +78,7 @@ public class OrderIdempotencyService {
     }
 
     private OrderResponse resolveExistingRecord(String scopedKey, String requestHash) {
+        // key vừa tồn tại lúc tryAcquire nhưng vừa hết TTL hoặc vừa bị release -> báo client thử lại
         IdempotencyRecord existing = idempotencyStore.find(scopedKey)
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.DUPLICATE_IDEMPOTENCY_KEY,

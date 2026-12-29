@@ -59,6 +59,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
+        // chỉ nạp JWT khi SecurityContext còn trống để không ghi đè Authentication đã có sẵn
         if (SecurityContextHolder.getContext().getAuthentication() == null) {
             String token = authHeader.substring(BEARER_PREFIX.length()).strip();
 
@@ -80,6 +81,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 context.setAuthentication(authentication);
                 SecurityContextHolder.setContext(context);
             } catch (BusinessException ex) {
+                // xóa context rồi cho filterChain đi tiếp để Spring Security quyết định 401 tại EntryPoint (hoặc cho qua nếu endpoint là permitAll)
                 SecurityContextHolder.clearContext();
                 log.warn(
                         "JWT authentication rejected: method={}, uri={}, code={}, traceId={}",
@@ -88,7 +90,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         ex.getErrorCode().getCode(),
                         MDC.get(TraceIdFilter.TRACE_ID_MDC_KEY));
             } catch (DataAccessException ex) {
-                // Chiến lược Fail-Closed: Redis gặp sự cố thì từ chối xác thực để token đã thu hồi không lọt qua
+                // fail-closed: từ chối xác thực khi Redis lỗi để token đã thu hồi không lọt qua
                 SecurityContextHolder.clearContext();
                 log.error(
                         "JWT revocation check failed due to Redis error (fail-closed): method={}, uri={}, traceId={}",

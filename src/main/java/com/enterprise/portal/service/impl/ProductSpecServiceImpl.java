@@ -120,6 +120,7 @@ public class ProductSpecServiceImpl implements ProductSpecService {
     }
 
     private static Map<String, Object> sanitizeAttributeMap(Map<?, ?> rawMap, int depth) {
+        // giới hạn độ sâu lồng nhau và số phần tử để chống payload DoS và trần BSON 16MB của MongoDB
         if (depth > MAX_ATTRIBUTE_NESTING_DEPTH) {
             throw new BusinessException(
                     ErrorCode.VALIDATION_ERROR,

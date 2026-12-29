@@ -29,7 +29,7 @@ public class RedisRefreshTokenStore implements RefreshTokenStore {
     @Override
     public boolean consume(Long userId, String tokenId) {
         String key = RedisKeys.authRefreshTokenKey(userId, tokenId);
-        // DEL nguyên tử giúp tránh race condition TOCTOU khi hai request refresh chạy song song.
+        // DEL atomic giúp chặn TOCTOU race condition khi hai request refresh chạy song song
         return Boolean.TRUE.equals(redisTemplate.delete(key));
     }
 

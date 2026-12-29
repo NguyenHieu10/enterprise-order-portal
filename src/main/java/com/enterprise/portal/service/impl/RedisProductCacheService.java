@@ -65,6 +65,7 @@ public class RedisProductCacheService implements ProductCacheService {
         }
 
         // Cả MISS lẫn DEGRADED (Redis sập) đều đi qua Single-Flight để tránh hiệu ứng domino đánh sập MySQL
+        // putIfAbsent chọn đúng 1 luồng leader query MySQL, các follower chờ chung kết quả trên existing future
         CompletableFuture<Optional<ProductResponse>> newFuture = new CompletableFuture<>();
         CompletableFuture<Optional<ProductResponse>> existing = inFlightLoads.putIfAbsent(productId, newFuture);
         if (existing != null) {
@@ -98,6 +99,7 @@ public class RedisProductCacheService implements ProductCacheService {
                 newFuture.completeExceptionally(
                         new IllegalStateException("Single-flight product cache load terminated abnormally"));
             }
+            // xóa có điều kiện (compare-and-remove) để không xóa nhầm future của đợt single-flight mới hơn
             inFlightLoads.remove(productId, newFuture);
         }
     }
@@ -115,6 +117,7 @@ public class RedisProductCacheService implements ProductCacheService {
         if (productIds == null || productIds.isEmpty()) {
             return;
         }
+        // xóa đồng thời cả data key và null-marker key trong 1 lệnh DEL batch (1 RTT) tránh dính cache âm 60s
         Set<String> keys = new LinkedHashSet<>(productIds.size() * 2);
         for (Long productId : productIds) {
             if (productId != null && productId > 0) {
@@ -138,6 +141,7 @@ public class RedisProductCacheService implements ProductCacheService {
      * Computes positive cache TTL with bounded random jitter to prevent synchronized Cache Avalanche expiry.
      */
     Duration computePositiveTtlWithJitter() {
+        // cộng random jitter 0..60s bằng ThreadLocalRandom để tản thời điểm hết hạn, tránh Cache Avalanche
         long jitterSeconds = ThreadLocalRandom.current().nextLong(0L, MAX_JITTER_SECONDS + 1L);
         return RedisKeys.PRODUCT_CACHE_TTL.plusSeconds(jitterSeconds);
     }
@@ -181,6 +185,7 @@ public class RedisProductCacheService implements ProductCacheService {
 
         String nullMarker = values.get(1);
         if (NULL_MARKER_VALUE.equals(nullMarker)) {
+            // trúng null-marker -> trả HIT(empty) ngay không rơi về MySQL (chống Cache Penetration)
             return CacheLookup.hit(Optional.empty());
         }
         return CacheLookup.miss();
@@ -190,6 +195,7 @@ public class RedisProductCacheService implements ProductCacheService {
         String dataKey = RedisKeys.productCacheKey(productId);
         String nullKey = RedisKeys.productNullCacheKey(productId);
         try {
+            // luôn xóa key đối xứng (nullKey hoặc dataKey) để Redis không giữ song song 2 trạng thái mâu thuẫn
             if (loaded.isPresent()) {
                 String serialized = objectMapper.writeValueAsString(loaded.get());
                 redisTemplate.opsForValue().set(dataKey, serialized, computePositiveTtlWithJitter());
@@ -218,6 +224,7 @@ public class RedisProductCacheService implements ProductCacheService {
         try {
             return leaderFuture.join();
         } catch (CompletionException ex) {
+            // bóc CompletionException trả nguyên exception nghiệp vụ gốc (vd BusinessException) cho follower
             if (ex.getCause() instanceof RuntimeException runtimeEx) {
                 throw runtimeEx;
             }

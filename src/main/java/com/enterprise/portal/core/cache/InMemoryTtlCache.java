@@ -42,7 +42,7 @@ public class InMemoryTtlCache<K, V> implements LocalCache<K, V> {
         this.nanoClock = nanoClock;
         this.cleaner = Executors.newSingleThreadScheduledExecutor(runnable -> {
             Thread thread = new Thread(runnable, "local-cache-cleaner");
-            // Daemon thread so an unclosed cache never blocks JVM shutdown.
+            // daemon thread để cache chưa đóng không chặn quá trình JVM shutdown
             thread.setDaemon(true);
             return thread;
         });
@@ -80,7 +80,7 @@ public class InMemoryTtlCache<K, V> implements LocalCache<K, V> {
             return Optional.empty();
         }
         if (entry.isExpired(nanoClock.getAsLong())) {
-            // Conditional remove avoids deleting a fresher entry put concurrently by another thread.
+            // xóa có điều kiện để tránh xóa nhầm entry mới hơn vừa được luồng khác ghi vào
             store.remove(key, entry);
             return Optional.empty();
         }
@@ -117,7 +117,7 @@ public class InMemoryTtlCache<K, V> implements LocalCache<K, V> {
             }
             throw new IllegalStateException("Cache has been closed");
         }
-        // Enforce capacity outside compute() to avoid recursive map updates and bucket deadlocks.
+        // giới hạn dung lượng bên ngoài compute() để tránh cập nhật đệ quy và bucket deadlock
         if (computed != null && store.size() > maxSize) {
             evictOverflow(maxSize, key);
         }
@@ -169,7 +169,7 @@ public class InMemoryTtlCache<K, V> implements LocalCache<K, V> {
         try {
             evictExpired();
         } catch (RuntimeException e) {
-            // Prevent ScheduledExecutorService from silently cancelling future cleanup runs.
+            // bắt RuntimeException để ScheduledExecutorService không tự hủy các lượt dọn tiếp theo
             log.warn("Scheduled cache cleanup failed", e);
         }
     }
@@ -223,7 +223,7 @@ public class InMemoryTtlCache<K, V> implements LocalCache<K, V> {
     private record CacheEntry<V>(V value, long expiresAtNanos) {
 
         boolean isExpired(long nowNanos) {
-            // Signed subtraction stays safe across System.nanoTime() wrap-around.
+            // dùng phép trừ có dấu để an toàn khi System.nanoTime() wrap-around 64-bit
             return nowNanos - expiresAtNanos >= 0L;
         }
     }

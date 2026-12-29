@@ -66,6 +66,7 @@ public class PortalUserDetails implements UserDetails {
 
     public static PortalUserDetails fromJwtClaims(JwtClaimsPayload claims) {
         Objects.requireNonNull(claims, "claims must not be null");
+        // JWT stateless không mang passwordHash hay fullName; controller sẽ fallback sang username khi cần
         return new PortalUserDetails(
                 claims.userId(),
                 claims.username(),

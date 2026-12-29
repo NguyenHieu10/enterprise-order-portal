@@ -87,6 +87,7 @@ public class RedisTokenBlacklistService implements TokenBlacklistService {
         }
         try {
             Instant revokedBefore = Instant.ofEpochMilli(Long.parseLong(rawCutoff.strip()));
+            // dùng !isAfter (issuedAt <= revokedBefore) để thu hồi cả token phát hành cùng thời điểm lệnh khóa
             return !issuedAt.isAfter(revokedBefore);
         } catch (NumberFormatException ex) {
             // Fail-Closed nếu dữ liệu mốc thu hồi trong Redis bị hỏng

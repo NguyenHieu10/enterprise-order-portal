@@ -40,7 +40,7 @@ public class ProductMapper {
         if (request == null) {
             throw new IllegalArgumentException("request must not be null");
         }
-        // Cố ý không cập nhật sku và stock tại đây; tồn kho đi qua PATCH /{id}/stock nguyên tử riêng
+        // cố ý không cập nhật sku và stock tại đây; tồn kho đi qua PATCH /{id}/stock atomic riêng
         product.setName(request.name().strip());
         product.setCategory(request.category().strip().toUpperCase(Locale.ROOT));
         product.setPrice(normalizePrice(request.price()));
