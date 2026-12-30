@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -28,6 +29,7 @@ import com.enterprise.portal.entity.mysql.Product;
 import com.enterprise.portal.entity.mysql.ProductStatus;
 import com.enterprise.portal.exception.BusinessException;
 import com.enterprise.portal.exception.ErrorCode;
+import com.enterprise.portal.repository.mysql.OrderRepository;
 import com.enterprise.portal.repository.mysql.ProductRepository;
 import com.enterprise.portal.security.JwtAuthenticationFilter;
 import com.enterprise.portal.util.RedisKeys;
@@ -385,7 +387,10 @@ class OrderIdempotencyTest {
     void resilienceAndStoreGuards_shouldDegradeGracefullyOnRedisFailuresAndRejectSubMillisecondTtl() {
         OrderIdempotencyStore mockStore = mock(OrderIdempotencyStore.class);
         OrderService mockOrderService = mock(OrderService.class);
-        OrderIdempotencyService isolatedService = new OrderIdempotencyService(mockStore, mockOrderService);
+        OrderRepository mockOrderRepository = mock(OrderRepository.class);
+        OrderMapper mockOrderMapper = mock(OrderMapper.class);
+        OrderIdempotencyService isolatedService = new OrderIdempotencyService(
+                mockStore, mockOrderService, mockOrderRepository, mockOrderMapper);
 
         PlaceOrderRequest request = new PlaceOrderRequest(List.of(new OrderItemRequest(10L, 1)));
         OrderResponse committedOrder = new OrderResponse(
@@ -402,7 +407,8 @@ class OrderIdempotencyTest {
         // 1. Redis lỗi ở bước saveCompleted sau khi MySQL đã commit -> vẫn trả đơn gốc cho client
         when(mockStore.tryAcquire(eq("920500:idem-degrade-01"), any(), eq(OrderIdempotencyService.IN_PROGRESS_LOCK_TTL)))
                 .thenReturn(true);
-        when(mockOrderService.placeOrder(request, 920_500L, "Resilience Customer")).thenReturn(committedOrder);
+        when(mockOrderService.placeOrderWithIdempotencyKey(request, 920_500L, "Resilience Customer", "idem-degrade-01"))
+                .thenReturn(committedOrder);
         doThrow(new RuntimeException("Redis connection timeout"))
                 .when(mockStore).saveCompleted(eq("920500:idem-degrade-01"), any(), eq(RedisKeys.ORDER_IDEMPOTENCY_TTL));
 
@@ -413,13 +419,13 @@ class OrderIdempotencyTest {
                 "Resilience Customer");
         assertSame(committedOrder, returned);
 
-        // 2. Redis lỗi ở bước release sau khi đặt đơn fail -> không nuốt BusinessException nghiệp vụ gốc
+        // 2. Redis lỗi ở bước releaseIfOwner sau khi đặt đơn fail -> không nuốt BusinessException nghiệp vụ gốc
         when(mockStore.tryAcquire(eq("920500:idem-degrade-02"), any(), eq(OrderIdempotencyService.IN_PROGRESS_LOCK_TTL)))
                 .thenReturn(true);
-        when(mockOrderService.placeOrder(request, 920_500L, "Resilience Customer"))
+        when(mockOrderService.placeOrderWithIdempotencyKey(request, 920_500L, "Resilience Customer", "idem-degrade-02"))
                 .thenThrow(new BusinessException(ErrorCode.INSUFFICIENT_STOCK, "Out of stock"));
         doThrow(new RuntimeException("Redis unreachable during release"))
-                .when(mockStore).release("920500:idem-degrade-02");
+                .when(mockStore).releaseIfOwner(eq("920500:idem-degrade-02"), anyString());
 
         BusinessException original = assertThrows(
                 BusinessException.class,
@@ -429,10 +435,10 @@ class OrderIdempotencyTest {
                         920_500L,
                         "Resilience Customer"));
         assertEquals(ErrorCode.INSUFFICIENT_STOCK, original.getErrorCode());
-        verify(mockStore).release("920500:idem-degrade-02");
+        verify(mockStore).releaseIfOwner(eq("920500:idem-degrade-02"), anyString());
 
         // 3. RedisOrderIdempotencyStore chặn Fail-Fast bản ghi null và TTL dưới 1ms (tránh lỗi PX 0)
-        IdempotencyRecord sample = IdempotencyRecord.inProgress("hash-sample");
+        IdempotencyRecord sample = IdempotencyRecord.inProgress("hash-sample", "owner-sample");
         assertThrows(IllegalArgumentException.class,
                 () -> orderIdempotencyStore.tryAcquire("920500:idem-guard-01", null, Duration.ofSeconds(10)));
         assertThrows(IllegalArgumentException.class,
@@ -441,6 +447,96 @@ class OrderIdempotencyTest {
                 () -> orderIdempotencyStore.saveCompleted("920500:idem-guard-01", null, Duration.ofMinutes(1)));
         assertThrows(IllegalArgumentException.class,
                 () -> orderIdempotencyStore.saveCompleted("920500:idem-guard-01", sample, Duration.ofNanos(500)));
+        assertThrows(IllegalArgumentException.class,
+                () -> orderIdempotencyStore.releaseIfOwner("920500:idem-guard-01", "   "));
+    }
+
+    @Test
+    void databaseUniqueConstraint_shouldPreventDuplicateOrdersAndReplayWhenRedisKeyIsLost() throws Exception {
+        Product product = seedProduct("IDEM-IT-DB-BARRIER", "DB Barrier Monitor", "5000000.00", 10, ProductStatus.ACTIVE);
+        AuthenticatedCustomer buyer = registerAndLoginCustomer("idem_it_db_barrier", "Password@123", "DB Barrier Buyer");
+        String key = "idem-db-barrier-01";
+        String body = objectMapper.writeValueAsString(
+                new PlaceOrderRequest(List.of(new OrderItemRequest(product.getId(), 2))));
+
+        // 1. Đặt đơn đầu tiên thành công (stock 10 -> 8)
+        MvcResult first = mockMvc.perform(post("/api/v1/orders")
+                        .header(JwtAuthenticationFilter.AUTHORIZATION_HEADER, JwtAuthenticationFilter.BEARER_PREFIX + buyer.accessToken())
+                        .header(OrderIdempotencyService.IDEMPOTENCY_KEY_HEADER, key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long originalOrderId = objectMapper.readTree(first.getResponse().getContentAsString())
+                .path("data").path("id").asLong();
+        assertEquals(8, productRepository.findById(product.getId()).orElseThrow().getStock());
+
+        // 2. Giả lập Redis bị mất key ngay sau khi MySQL commit (hoặc khóa TTL đã hết hạn)
+        String redisKey = RedisKeys.orderIdempotencyKey(buyer.userId() + ":" + key);
+        redisTemplate.delete(redisKey);
+
+        // 3. Retry cùng key + cùng payload -> MySQL uk_orders_customer_idempotency chặn tạo đơn trùng,
+        // rollback bước trừ kho dư và replay nguyên bản đơn gốc (stock vẫn là 8, chỉ có đúng 1 đơn trong DB)
+        MvcResult replayed = mockMvc.perform(post("/api/v1/orders")
+                        .header(JwtAuthenticationFilter.AUTHORIZATION_HEADER, JwtAuthenticationFilter.BEARER_PREFIX + buyer.accessToken())
+                        .header(OrderIdempotencyService.IDEMPOTENCY_KEY_HEADER, key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long replayedOrderId = objectMapper.readTree(replayed.getResponse().getContentAsString())
+                .path("data").path("id").asLong();
+        assertEquals(originalOrderId, replayedOrderId);
+        assertEquals(8, productRepository.findById(product.getId()).orElseThrow().getStock());
+        assertEquals(1, countOrdersForCustomer(buyer.userId()));
+
+        // 4. Xóa lại Redis key rồi gửi cùng key với payload KHÁC -> chốt chặn DB phát hiện lệch payload, trả 409 và không trừ kho
+        redisTemplate.delete(redisKey);
+        String differentBody = objectMapper.writeValueAsString(
+                new PlaceOrderRequest(List.of(new OrderItemRequest(product.getId(), 3))));
+        mockMvc.perform(post("/api/v1/orders")
+                        .header(JwtAuthenticationFilter.AUTHORIZATION_HEADER, JwtAuthenticationFilter.BEARER_PREFIX + buyer.accessToken())
+                        .header(OrderIdempotencyService.IDEMPOTENCY_KEY_HEADER, key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(differentBody))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(ErrorCode.DUPLICATE_IDEMPOTENCY_KEY.getCode()));
+        assertEquals(8, productRepository.findById(product.getId()).orElseThrow().getStock());
+        assertEquals(1, countOrdersForCustomer(buyer.userId()));
+    }
+
+    @Test
+    void releaseIfOwner_shouldOnlyDeleteMatchingInProgressLockAndNeverDeleteCompletedRecord() {
+        String scopedKey = "920599:idem-lua-cas-01";
+        String ownerA = "owner-token-A";
+        String ownerB = "owner-token-B";
+
+        assertTrue(orderIdempotencyStore.tryAcquire(
+                scopedKey, IdempotencyRecord.inProgress("hash-1", ownerA), Duration.ofSeconds(60)));
+
+        // Owner khác không được phép xóa khóa của Owner A
+        assertFalse(orderIdempotencyStore.releaseIfOwner(scopedKey, ownerB));
+        assertTrue(orderIdempotencyStore.find(scopedKey).isPresent());
+
+        // Chính chủ Owner A xóa thành công khóa IN_PROGRESS
+        assertTrue(orderIdempotencyStore.releaseIfOwner(scopedKey, ownerA));
+        assertTrue(orderIdempotencyStore.find(scopedKey).isEmpty());
+
+        // Khi đã chuyển sang COMPLETED, Lua CAS tuyệt đối không cho phép xóa bản ghi replay
+        OrderResponse done = new OrderResponse(
+                888L, "ORD-LUA-01", 920_599L, "Lua Customer", OrderStatus.PENDING,
+                new BigDecimal("100.00"), LocalDateTime.now(), LocalDateTime.now(), List.of());
+        orderIdempotencyStore.saveCompleted(
+                scopedKey, IdempotencyRecord.completed("hash-1", done), Duration.ofMinutes(5));
+        assertFalse(orderIdempotencyStore.releaseIfOwner(scopedKey, ownerA));
+        assertEquals(IdempotencyRecord.Status.COMPLETED, orderIdempotencyStore.find(scopedKey).orElseThrow().status());
+
+        // Xác nhận migration V3 đã tạo đủ index idx_orders_created_at và uk_orders_customer_idempotency
+        List<String> indexNames = jdbcTemplate.queryForList(
+                "SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orders'",
+                String.class);
+        assertTrue(indexNames.contains("uk_orders_customer_idempotency"));
+        assertTrue(indexNames.contains("idx_orders_created_at"));
     }
 
     private Product seedProduct(String sku, String name, String price, int stock, ProductStatus status) {

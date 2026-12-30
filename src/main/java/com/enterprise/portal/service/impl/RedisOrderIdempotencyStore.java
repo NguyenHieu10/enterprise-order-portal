@@ -4,18 +4,36 @@ import com.enterprise.portal.service.IdempotencyRecord;
 import com.enterprise.portal.service.OrderIdempotencyStore;
 import com.enterprise.portal.util.RedisKeys;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Redis-backed {@link OrderIdempotencyStore} leveraging atomic {@code SET NX EX} ({@code setIfAbsent}).
+ * Redis-backed {@link OrderIdempotencyStore} leveraging atomic {@code SET NX EX} ({@code setIfAbsent})
+ * and a Lua compare-and-delete script for owner-safe lock release.
  */
 @Component
 @RequiredArgsConstructor
 public class RedisOrderIdempotencyStore implements OrderIdempotencyStore {
+
+    // Chỉ xóa khóa IN_PROGRESS khi còn khớp đúng ownerToken để request chậm không xóa nhầm khóa hoặc bản ghi COMPLETED của request khác
+    private static final DefaultRedisScript<Long> RELEASE_IF_OWNER_SCRIPT = new DefaultRedisScript<>(
+            """
+            local val = redis.call('GET', KEYS[1])
+            if not val then
+                return 0
+            end
+            local ok, decoded = pcall(cjson.decode, val)
+            if ok and decoded['status'] == 'IN_PROGRESS' and decoded['ownerToken'] == ARGV[1] then
+                return redis.call('DEL', KEYS[1])
+            end
+            return 0
+            """,
+            Long.class);
 
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
@@ -55,8 +73,18 @@ public class RedisOrderIdempotencyStore implements OrderIdempotencyStore {
         }
         String key = RedisKeys.orderIdempotencyKey(scopedKey);
         String payload = objectMapper.writeValueAsString(completedRecord);
-        // ghi đè bản ghi IN_PROGRESS (30s) sang COMPLETED với TTL 24h để phục vụ idempotent replay
+        // ghi đè bản ghi IN_PROGRESS sang COMPLETED với TTL 24h để phục vụ idempotent replay
         redisTemplate.opsForValue().set(key, payload, retentionTtl);
+    }
+
+    @Override
+    public boolean releaseIfOwner(String scopedKey, String expectedOwnerToken) {
+        if (expectedOwnerToken == null || expectedOwnerToken.isBlank()) {
+            throw new IllegalArgumentException("expectedOwnerToken must not be blank");
+        }
+        String key = RedisKeys.orderIdempotencyKey(scopedKey);
+        Long deleted = redisTemplate.execute(RELEASE_IF_OWNER_SCRIPT, List.of(key), expectedOwnerToken);
+        return deleted != null && deleted > 0L;
     }
 
     @Override

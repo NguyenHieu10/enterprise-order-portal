@@ -44,6 +44,9 @@ public class Order {
     @Column(name = "order_code", nullable = false, unique = true, length = 32)
     private String orderCode;
 
+    @Column(name = "idempotency_key", length = 64)
+    private String idempotencyKey;
+
     @Column(name = "customer_id", nullable = false)
     private Long customerId;
 

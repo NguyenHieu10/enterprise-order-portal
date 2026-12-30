@@ -16,6 +16,17 @@ public interface OrderService {
     OrderResponse placeOrder(PlaceOrderRequest request, Long customerId, String customerName);
 
     /**
+     * Places a new order using the default strategy while persisting a caller-supplied DB-level {@code idempotencyKey}.
+     */
+    default OrderResponse placeOrderWithIdempotencyKey(
+            PlaceOrderRequest request,
+            Long customerId,
+            String customerName,
+            String idempotencyKey) {
+        return placeOrder(request, customerId, customerName);
+    }
+
+    /**
      * Places a new order using an explicit concurrency control strategy for comparison and verification.
      */
     OrderResponse placeOrder(

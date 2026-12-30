@@ -26,7 +26,15 @@ public interface OrderIdempotencyStore {
     void saveCompleted(String scopedKey, IdempotencyRecord completedRecord, Duration retentionTtl);
 
     /**
-     * Releases an in-progress slot when order placement fails before commit so safe retries are allowed.
+     * Atomically releases an in-progress slot only if it is still owned by {@code expectedOwnerToken},
+     * preventing a slow caller from deleting another request's lock or completed response.
+     *
+     * @return {@code true} if the matching in-progress lock was deleted
+     */
+    boolean releaseIfOwner(String scopedKey, String expectedOwnerToken);
+
+    /**
+     * Unconditionally releases an idempotency key (prefer {@link #releaseIfOwner(String, String)} in production paths).
      */
     void release(String scopedKey);
 }

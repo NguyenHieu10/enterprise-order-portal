@@ -3,8 +3,11 @@ package com.enterprise.portal.service;
 import com.enterprise.portal.dto.request.OrderItemRequest;
 import com.enterprise.portal.dto.request.PlaceOrderRequest;
 import com.enterprise.portal.dto.response.OrderResponse;
+import com.enterprise.portal.entity.mysql.Order;
+import com.enterprise.portal.entity.mysql.OrderItem;
 import com.enterprise.portal.exception.BusinessException;
 import com.enterprise.portal.exception.ErrorCode;
+import com.enterprise.portal.repository.mysql.OrderRepository;
 import com.enterprise.portal.util.RedisKeys;
 import com.enterprise.portal.util.TraceIdFilter;
 import java.nio.charset.StandardCharsets;
@@ -14,30 +17,36 @@ import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 /**
- * Coordinates idempotent order placement using Redis {@code SET NX EX}, canonical payload hashing,
- * and cached response replay before opening any MySQL transaction.
+ * Coordinates idempotent order placement using Redis {@code SET NX EX} (fast-path guard with owner-safe Lua release),
+ * canonical payload hashing, and MySQL {@code UNIQUE (customer_id, idempotency_key)} as the durable final barrier.
  */
 @Service
 @RequiredArgsConstructor
 public class OrderIdempotencyService {
 
     public static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
-    public static final Duration IN_PROGRESS_LOCK_TTL = Duration.ofSeconds(30);
+    // Đặt TTL khóa tạm 60s (> innodb_lock_wait_timeout mặc định 50s của MySQL) để không hết hạn trước khi DB trả kết quả
+    public static final Duration IN_PROGRESS_LOCK_TTL = Duration.ofSeconds(60);
 
     private static final Logger log = LoggerFactory.getLogger(OrderIdempotencyService.class);
     private static final Pattern VALID_IDEMPOTENCY_KEY_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{8,64}$");
 
     private final OrderIdempotencyStore idempotencyStore;
     private final OrderService orderService;
+    private final OrderRepository orderRepository;
+    private final OrderMapper orderMapper;
 
     /**
      * Executes order placement idempotently for the given user-scoped {@code Idempotency-Key}.
@@ -54,11 +63,12 @@ public class OrderIdempotencyService {
         // Gắn customerId vào phạm vi key để cô lập tuyệt đối giữa các khách hàng, chống Cross-User Replay
         String scopedKey = customerId + ":" + validatedKey;
         String requestHash = computeCanonicalRequestHash(customerId, request.items());
+        String ownerToken = UUID.randomUUID().toString();
 
-        // khóa tạm 30s (IN_PROGRESS) để chặn 2 request trùng key chạy song song trước khi MySQL commit
+        // khóa tạm 60s (IN_PROGRESS) kèm ownerToken để chặn request trùng chạy song song và chỉ cho chính chủ giải phóng
         boolean acquired = idempotencyStore.tryAcquire(
                 scopedKey,
-                IdempotencyRecord.inProgress(requestHash),
+                IdempotencyRecord.inProgress(requestHash, ownerToken),
                 IN_PROGRESS_LOCK_TTL);
         if (!acquired) {
             return resolveExistingRecord(scopedKey, requestHash);
@@ -66,15 +76,44 @@ public class OrderIdempotencyService {
 
         OrderResponse created;
         try {
-            created = orderService.placeOrder(request, customerId, customerName);
+            created = orderService.placeOrderWithIdempotencyKey(request, customerId, customerName, validatedKey);
+        } catch (DataIntegrityViolationException ex) {
+            // Chốt chặn cuối ở MySQL (uk_orders_customer_idempotency): rollback trừ kho đã xong, phục hồi replay từ DB
+            releaseSafely(scopedKey, ownerToken, customerId);
+            return recoverFromDatabaseDuplicate(customerId, validatedKey, scopedKey, requestHash, ex);
         } catch (RuntimeException ex) {
-            // Giải phóng khóa IN_PROGRESS khi đặt đơn thất bại để khách retry an toàn bằng cùng key
-            releaseSafely(scopedKey, customerId);
+            // Giải phóng khóa IN_PROGRESS bằng Lua CAS nếu còn đúng chủ sở hữu để khách retry an toàn bằng cùng key
+            releaseSafely(scopedKey, ownerToken, customerId);
             throw ex;
         }
 
         saveCompletedSafely(scopedKey, requestHash, created, customerId);
         return created;
+    }
+
+    private OrderResponse recoverFromDatabaseDuplicate(
+            Long customerId,
+            String validatedKey,
+            String scopedKey,
+            String requestHash,
+            DataIntegrityViolationException originalEx) {
+        Optional<Order> existingOpt = orderRepository.findWithItemsByCustomerIdAndIdempotencyKey(
+                customerId, validatedKey);
+        if (existingOpt.isEmpty()) {
+            throw originalEx;
+        }
+        Order existingOrder = existingOpt.get();
+        String existingHash = computeCanonicalOrderItemsHash(customerId, existingOrder.getOrderItems());
+        if (!requestHash.equals(existingHash)) {
+            throw new BusinessException(
+                    ErrorCode.DUPLICATE_IDEMPOTENCY_KEY,
+                    "Idempotency-Key was already used with a different payload",
+                    originalEx);
+        }
+        OrderResponse replayed = orderMapper.toResponse(existingOrder);
+        // Nạp lại bản ghi COMPLETED vào Redis để các retry kế tiếp không cần chạm MySQL nữa
+        saveCompletedSafely(scopedKey, requestHash, replayed, customerId);
+        return replayed;
     }
 
     private OrderResponse resolveExistingRecord(String scopedKey, String requestHash) {
@@ -103,9 +142,9 @@ public class OrderIdempotencyService {
         return existing.response();
     }
 
-    private void releaseSafely(String scopedKey, Long customerId) {
+    private void releaseSafely(String scopedKey, String ownerToken, Long customerId) {
         try {
-            idempotencyStore.release(scopedKey);
+            idempotencyStore.releaseIfOwner(scopedKey, ownerToken);
         } catch (RuntimeException releaseEx) {
             // Không để lỗi Redis lúc release che mất exception nghiệp vụ gốc từ luồng đặt đơn
             log.warn("Failed to release in-progress idempotency key: customerId={}, traceId={}",
@@ -168,7 +207,22 @@ public class OrderIdempotencyService {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Total quantity exceeds maximum limit", ex);
             }
         }
+        return sha256Canonical(customerId, sortedItems);
+    }
 
+    private static String computeCanonicalOrderItemsHash(Long customerId, List<OrderItem> items) {
+        Map<Long, Integer> sortedItems = new TreeMap<>();
+        if (items != null) {
+            for (OrderItem item : items) {
+                if (item != null && item.getProductId() != null && item.getQuantity() != null) {
+                    sortedItems.merge(item.getProductId(), item.getQuantity(), Math::addExact);
+                }
+            }
+        }
+        return sha256Canonical(customerId, sortedItems);
+    }
+
+    private static String sha256Canonical(Long customerId, Map<Long, Integer> sortedItems) {
         StringBuilder canonical = new StringBuilder();
         canonical.append(customerId).append('|');
         boolean first = true;

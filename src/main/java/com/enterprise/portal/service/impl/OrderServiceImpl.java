@@ -1,5 +1,6 @@
 package com.enterprise.portal.service.impl;
 
+import com.enterprise.portal.aop.RateLimitAspect;
 import com.enterprise.portal.dto.request.CancelOrderRequest;
 import com.enterprise.portal.dto.request.OrderItemRequest;
 import com.enterprise.portal.dto.request.PlaceOrderRequest;
@@ -78,7 +79,21 @@ public class OrderServiceImpl implements OrderService {
 
     @Override
     public OrderResponse placeOrder(PlaceOrderRequest request, Long customerId, String customerName) {
-        return placeOrder(request, customerId, customerName, StockDeductionStrategy.ATOMIC_CONDITIONAL_UPDATE);
+        return placeOrder(request, customerId, customerName, StockDeductionStrategy.ATOMIC_CONDITIONAL_UPDATE, null);
+    }
+
+    @Override
+    public OrderResponse placeOrderWithIdempotencyKey(
+            PlaceOrderRequest request,
+            Long customerId,
+            String customerName,
+            String idempotencyKey) {
+        return placeOrder(
+                request,
+                customerId,
+                customerName,
+                StockDeductionStrategy.ATOMIC_CONDITIONAL_UPDATE,
+                idempotencyKey);
     }
 
     @Override
@@ -87,6 +102,15 @@ public class OrderServiceImpl implements OrderService {
             Long customerId,
             String customerName,
             StockDeductionStrategy strategy) {
+        return placeOrder(request, customerId, customerName, strategy, null);
+    }
+
+    private OrderResponse placeOrder(
+            PlaceOrderRequest request,
+            Long customerId,
+            String customerName,
+            StockDeductionStrategy strategy,
+            String idempotencyKey) {
         // Không đặt @Transactional ở hàm ngoài để nhánh OPTIMISTIC_LOCK có thể mở transaction độc lập sạch sẽ mỗi lần retry
         if (request == null || request.items() == null || request.items().isEmpty()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Order must contain at least one item");
@@ -111,11 +135,11 @@ public class OrderServiceImpl implements OrderService {
 
         return switch (strategy) {
             case ATOMIC_CONDITIONAL_UPDATE ->
-                    placeOrderWithAtomicUpdate(sortedQuantities, customerId, normalizedCustomerName);
+                    placeOrderWithAtomicUpdate(sortedQuantities, customerId, normalizedCustomerName, idempotencyKey);
             case PESSIMISTIC_LOCK ->
-                    placeOrderWithPessimisticLock(sortedQuantities, customerId, normalizedCustomerName);
+                    placeOrderWithPessimisticLock(sortedQuantities, customerId, normalizedCustomerName, idempotencyKey);
             case OPTIMISTIC_LOCK ->
-                    placeOrderWithOptimisticLock(sortedQuantities, customerId, normalizedCustomerName);
+                    placeOrderWithOptimisticLock(sortedQuantities, customerId, normalizedCustomerName, idempotencyKey);
         };
     }
 
@@ -249,7 +273,8 @@ public class OrderServiceImpl implements OrderService {
     private OrderResponse placeOrderWithAtomicUpdate(
             Map<Long, Integer> sortedQuantities,
             Long customerId,
-            String customerName) {
+            String customerName,
+            String idempotencyKey) {
         return executeInTransaction(() -> {
             Map<Long, Product> productSnapshots = toProductMap(productRepository.findAllById(sortedQuantities.keySet()));
             validateProductsExistAndAvailable(sortedQuantities.keySet(), productSnapshots);
@@ -270,14 +295,15 @@ public class OrderServiceImpl implements OrderService {
                 }
             }
 
-            return persistOrder(sortedQuantities, productSnapshots, customerId, customerName);
+            return persistOrder(sortedQuantities, productSnapshots, customerId, customerName, idempotencyKey);
         });
     }
 
     private OrderResponse placeOrderWithPessimisticLock(
             Map<Long, Integer> sortedQuantities,
             Long customerId,
-            String customerName) {
+            String customerName,
+            String idempotencyKey) {
         return executeInTransaction(() -> {
             // khóa độc quyền (SELECT ... FOR UPDATE ORDER BY id ASC) giữ thứ tự productId tăng dần chống Deadlock
             List<Product> lockedProducts = productRepository.findAllByIdInForUpdate(sortedQuantities.keySet());
@@ -286,14 +312,15 @@ public class OrderServiceImpl implements OrderService {
             deductFromLoadedProducts(sortedQuantities, productMap);
             productRepository.saveAllAndFlush(lockedProducts);
 
-            return persistOrder(sortedQuantities, productMap, customerId, customerName);
+            return persistOrder(sortedQuantities, productMap, customerId, customerName, idempotencyKey);
         });
     }
 
     private OrderResponse placeOrderWithOptimisticLock(
             Map<Long, Integer> sortedQuantities,
             Long customerId,
-            String customerName) {
+            String customerName,
+            String idempotencyKey) {
         RuntimeException lastConflict = null;
         // mỗi lần retry mở transaction độc lập để đọc lại @Version mới nhất từ MySQL thay vì dùng L1 cache cũ
         for (int attempt = 1; attempt <= MAX_OPTIMISTIC_RETRIES; attempt++) {
@@ -304,7 +331,7 @@ public class OrderServiceImpl implements OrderService {
                     List<Product> modifiedProducts = deductFromLoadedProducts(sortedQuantities, productMap);
                     // Ép Hibernate chạy UPDATE ... WHERE id = ? AND version = ? ngay trong khối try/catch của lần thử này
                     productRepository.saveAllAndFlush(modifiedProducts);
-                    return persistOrder(sortedQuantities, productMap, customerId, customerName);
+                    return persistOrder(sortedQuantities, productMap, customerId, customerName, idempotencyKey);
                 });
             } catch (ObjectOptimisticLockingFailureException | OptimisticLockException | CannotAcquireLockException ex) {
                 lastConflict = ex;
@@ -411,9 +438,11 @@ public class OrderServiceImpl implements OrderService {
             Map<Long, Integer> sortedQuantities,
             Map<Long, Product> productSnapshots,
             Long customerId,
-            String customerName) {
+            String customerName,
+            String idempotencyKey) {
         Order order = Order.builder()
                 .orderCode(generateOrderCode())
+                .idempotencyKey(idempotencyKey)
                 .customerId(customerId)
                 .customerName(customerName)
                 .status(OrderStatus.PENDING)
@@ -469,17 +498,8 @@ public class OrderServiceImpl implements OrderService {
         RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
         if (attributes instanceof ServletRequestAttributes servletAttributes) {
             HttpServletRequest request = servletAttributes.getRequest();
-            // Giả định ứng dụng chạy sau Reverse Proxy tin cậy (Nginx đã ghi đè X-Forwarded-For) để lưu đúng IP thật
-            String forwardedFor = request.getHeader("X-Forwarded-For");
-            if (forwardedFor != null && !forwardedFor.isBlank()) {
-                int commaIndex = forwardedFor.indexOf(',');
-                String firstHop = (commaIndex >= 0 ? forwardedFor.substring(0, commaIndex) : forwardedFor).strip();
-                if (!firstHop.isEmpty()) {
-                    return firstHop;
-                }
-            }
-            String remoteAddr = request.getRemoteAddr();
-            return (remoteAddr == null || remoteAddr.isBlank()) ? null : remoteAddr.strip();
+            String ip = RateLimitAspect.extractClientIp(request);
+            return "unknown".equals(ip) ? null : ip;
         }
         return null;
     }

@@ -10,7 +10,8 @@ public record IdempotencyRecord(
         Status status,
         String requestHash,
         OrderResponse response,
-        Instant createdAt) {
+        Instant createdAt,
+        String ownerToken) {
 
     public enum Status {
         IN_PROGRESS,
@@ -18,10 +19,14 @@ public record IdempotencyRecord(
     }
 
     public static IdempotencyRecord inProgress(String requestHash) {
-        return new IdempotencyRecord(Status.IN_PROGRESS, requestHash, null, Instant.now());
+        return inProgress(requestHash, null);
+    }
+
+    public static IdempotencyRecord inProgress(String requestHash, String ownerToken) {
+        return new IdempotencyRecord(Status.IN_PROGRESS, requestHash, null, Instant.now(), ownerToken);
     }
 
     public static IdempotencyRecord completed(String requestHash, OrderResponse response) {
-        return new IdempotencyRecord(Status.COMPLETED, requestHash, response, Instant.now());
+        return new IdempotencyRecord(Status.COMPLETED, requestHash, response, Instant.now(), null);
     }
 }

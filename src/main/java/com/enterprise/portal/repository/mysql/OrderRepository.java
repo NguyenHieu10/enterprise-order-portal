@@ -29,6 +29,12 @@ public interface OrderRepository extends JpaRepository<Order, Long>, OrderReposi
     @EntityGraph(attributePaths = "orderItems")
     Optional<Order> findByOrderCode(String orderCode);
 
+    // Tra cứu đơn đã commit theo (customer_id, idempotency_key) để phục hồi replay khi Redis mất khóa hoặc gặp sự cố
+    @Query("SELECT o FROM Order o LEFT JOIN FETCH o.orderItems WHERE o.customerId = :customerId AND o.idempotencyKey = :idempotencyKey")
+    Optional<Order> findWithItemsByCustomerIdAndIdempotencyKey(
+            @Param("customerId") Long customerId,
+            @Param("idempotencyKey") String idempotencyKey);
+
     // Bước 2 của Two-Step Pagination: chỉ fetch collection cho đúng các ID đã cắt trang ở Bước 1
     @Query("SELECT DISTINCT o FROM Order o LEFT JOIN FETCH o.orderItems WHERE o.id IN :ids")
     List<Order> findAllWithItemsByIds(@Param("ids") List<Long> ids);
