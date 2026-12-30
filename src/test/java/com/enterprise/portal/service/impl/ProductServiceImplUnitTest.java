@@ -227,6 +227,14 @@ class ProductServiceImplUnitTest {
         assertBusinessError(() -> productService.update(11L, activeReq), ErrorCode.VALIDATION_ERROR);
         verify(productRepository, never()).save(any(Product.class));
 
+        // Chặn cả chiều ngược lại: sản phẩm còn hàng (stock > 0) không được chuyển về OUT_OF_STOCK
+        Product stockedForOutOfStockCheck = product(13L, "SKU-13", 3, ProductStatus.ACTIVE);
+        UpdateProductRequest outOfStockReq = new UpdateProductRequest(
+                "Updated Name", "LAPTOP", new BigDecimal("1500.00"), ProductStatus.OUT_OF_STOCK);
+        when(productRepository.findById(13L)).thenReturn(Optional.of(stockedForOutOfStockCheck));
+        assertBusinessError(() -> productService.update(13L, outOfStockReq), ErrorCode.VALIDATION_ERROR);
+        verify(productRepository, never()).save(any(Product.class));
+
         Product stockedProduct = product(12L, "SKU-12", 4, ProductStatus.ACTIVE);
         ProductResponse expected = sampleProductResponse(12L, "SKU-12", 4, ProductStatus.ACTIVE);
         when(productRepository.findById(12L)).thenReturn(Optional.of(stockedProduct));

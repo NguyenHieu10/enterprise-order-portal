@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -358,7 +360,7 @@ class ProductRedisCacheTest {
         ValueOperations<String, String> failingOps = mock(ValueOperations.class);
         when(failingRedis.opsForValue()).thenReturn(failingOps);
         when(failingOps.multiGet(anyCollection())).thenThrow(new QueryTimeoutException("Redis read timeout"));
-        when(failingRedis.delete(anyCollection())).thenThrow(new QueryTimeoutException("Redis delete timeout"));
+        when(failingRedis.execute(any(), anyList(), any())).thenThrow(new QueryTimeoutException("Redis script timeout"));
 
         RedisProductCacheService isolatedCache = new RedisProductCacheService(failingRedis, objectMapper);
         ProductResponse fallbackProduct = new ProductResponse(
@@ -478,6 +480,37 @@ class ProductRedisCacheTest {
         assertEquals("CACHE-IT-REC-1", afterRecovery.get().sku());
     }
 
+    @Test
+    void slowReadMiss_shouldNotWriteStaleDataToRedisAfterConcurrentEviction() {
+        long targetId = 888_003L;
+        String dataKey = RedisKeys.productCacheKey(targetId);
+        ProductResponse staleSnapshot = new ProductResponse(
+                targetId, "CACHE-IT-RACE", "Old Price", "TEST",
+                new BigDecimal("100.00"), 10, ProductStatus.ACTIVE,
+                LocalDateTime.now(), LocalDateTime.now());
+        ProductResponse freshSnapshot = new ProductResponse(
+                targetId, "CACHE-IT-RACE", "New Price", "TEST",
+                new BigDecimal("250.00"), 8, ProductStatus.ACTIVE,
+                LocalDateTime.now(), LocalDateTime.now());
+
+        // Mô phỏng Read-Miss đọc phải dòng cũ đúng lúc Writer commit + gọi evict() tăng versionKey
+        Optional<ProductResponse> firstRead = productCacheService.getOrLoad(targetId, () -> {
+            productCacheService.evict(targetId);
+            return Optional.of(staleSnapshot);
+        });
+        assertTrue(firstRead.isPresent());
+        assertEquals(0, new BigDecimal("100.00").compareTo(firstRead.get().price()));
+
+        // Lua CAS phát hiện versionKey đã thay đổi nên TỪ CHỐI ghi snapshot cũ vào Redis (tránh stale cache 11 phút)
+        assertFalse(Boolean.TRUE.equals(redisTemplate.hasKey(dataKey)));
+
+        // Request kế tiếp đọc bản mới nhất và nạp vào Redis sạch sẽ
+        Optional<ProductResponse> secondRead = productCacheService.getOrLoad(targetId, () -> Optional.of(freshSnapshot));
+        assertTrue(secondRead.isPresent());
+        assertEquals(0, new BigDecimal("250.00").compareTo(secondRead.get().price()));
+        assertTrue(Boolean.TRUE.equals(redisTemplate.hasKey(dataKey)));
+    }
+
     private Statistics hibernateStatistics() {
         return entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
     }
@@ -553,15 +586,22 @@ class ProductRedisCacheTest {
         for (Long productId : productIds) {
             redisTemplate.delete(List.of(
                     RedisKeys.productCacheKey(productId),
-                    RedisKeys.productNullCacheKey(productId)));
+                    RedisKeys.productNullCacheKey(productId),
+                    RedisKeys.productCacheVersionKey(productId)));
         }
         redisTemplate.delete(List.of(
                 RedisKeys.productCacheKey(MISSING_PRODUCT_ID),
                 RedisKeys.productNullCacheKey(MISSING_PRODUCT_ID),
+                RedisKeys.productCacheVersionKey(MISSING_PRODUCT_ID),
                 RedisKeys.productCacheKey(888_001L),
                 RedisKeys.productNullCacheKey(888_001L),
+                RedisKeys.productCacheVersionKey(888_001L),
                 RedisKeys.productCacheKey(888_002L),
-                RedisKeys.productNullCacheKey(888_002L)));
+                RedisKeys.productNullCacheKey(888_002L),
+                RedisKeys.productCacheVersionKey(888_002L),
+                RedisKeys.productCacheKey(888_003L),
+                RedisKeys.productNullCacheKey(888_003L),
+                RedisKeys.productCacheVersionKey(888_003L)));
 
         jdbcTemplate.update(
                 "DELETE ur FROM user_roles ur JOIN users u ON ur.user_id = u.id WHERE u.username LIKE ?",

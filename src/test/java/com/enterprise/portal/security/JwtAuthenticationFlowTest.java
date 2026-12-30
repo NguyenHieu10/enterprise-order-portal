@@ -280,6 +280,7 @@ class JwtAuthenticationFlowTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.username").value("auth_it_charlie"))
+                .andExpect(jsonPath("$.data.fullName").value("Charlie Le"))
                 .andExpect(jsonPath("$.data.roles[0]").value(Role.ROLE_CUSTOMER))
                 .andReturn();
 

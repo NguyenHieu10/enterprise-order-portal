@@ -27,6 +27,10 @@ public final class RedisKeys {
         return PREFIX + ":cache:product:null:" + requirePositiveId(productId, "productId");
     }
 
+    public static String productCacheVersionKey(Long productId) {
+        return PREFIX + ":cache:product:ver:" + requirePositiveId(productId, "productId");
+    }
+
     public static String orderIdempotencyKey(String idempotencyKey) {
         return PREFIX + ":order:idempotency:" + requireValidSegment(idempotencyKey, "idempotencyKey");
     }

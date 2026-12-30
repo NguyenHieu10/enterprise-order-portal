@@ -122,6 +122,12 @@ public class ProductServiceImpl implements ProductService {
         if (request.status() == ProductStatus.ACTIVE && product.getStock() == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Cannot set status to ACTIVE when stock is zero");
         }
+        // Chặn trường hợp form edit mở trước lúc nhập kho vô tình ép sản phẩm còn hàng về OUT_OF_STOCK không đặt mua được
+        if (request.status() == ProductStatus.OUT_OF_STOCK && product.getStock() > 0) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Cannot set status to OUT_OF_STOCK when stock is greater than zero");
+        }
         productMapper.applyUpdate(product, request);
         Product saved = productRepository.save(product);
         eventPublisher.publishEvent(ProductCacheInvalidationEvent.of(saved.getId()));

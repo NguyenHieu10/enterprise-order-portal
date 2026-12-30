@@ -3,6 +3,7 @@ package com.enterprise.portal.exception;
 import com.enterprise.portal.dto.response.ApiResponse;
 import com.enterprise.portal.dto.response.FieldErrorDetail;
 import com.enterprise.portal.util.TraceIdFilter;
+import jakarta.persistence.OptimisticLockException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
@@ -15,11 +16,14 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -153,6 +157,40 @@ public class GlobalExceptionHandler {
                 request.getMethod(), request.getRequestURI(), currentTraceId());
         return ResponseEntity.status(ErrorCode.RESOURCE_NOT_FOUND.getHttpStatus())
                 .body(ApiResponse.error(ErrorCode.RESOURCE_NOT_FOUND));
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMethodNotAllowed(
+            HttpRequestMethodNotSupportedException ex,
+            HttpServletRequest request) {
+        log.warn("Method not allowed: method={}, uri={}, traceId={}",
+                request.getMethod(), request.getRequestURI(), currentTraceId());
+        return ResponseEntity.status(ErrorCode.METHOD_NOT_ALLOWED.getHttpStatus())
+                .body(ApiResponse.error(ErrorCode.METHOD_NOT_ALLOWED));
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnsupportedMediaType(
+            HttpMediaTypeNotSupportedException ex,
+            HttpServletRequest request) {
+        log.warn("Unsupported media type: method={}, uri={}, contentType={}, traceId={}",
+                request.getMethod(), request.getRequestURI(), request.getContentType(), currentTraceId());
+        return ResponseEntity.status(ErrorCode.UNSUPPORTED_MEDIA_TYPE.getHttpStatus())
+                .body(ApiResponse.error(ErrorCode.UNSUPPORTED_MEDIA_TYPE));
+    }
+
+    @ExceptionHandler({
+            ObjectOptimisticLockingFailureException.class,
+            OptimisticLockException.class
+    })
+    public ResponseEntity<ApiResponse<Void>> handleOptimisticLockConflict(
+            Exception ex,
+            HttpServletRequest request) {
+        // Dịch xung đột @Version (vd sửa sản phẩm đúng lúc có đơn hàng trừ tồn kho) sang 409 để client retry sạch
+        log.warn("Optimistic lock conflict: method={}, uri={}, traceId={}, cause={}",
+                request.getMethod(), request.getRequestURI(), currentTraceId(), ex.getClass().getSimpleName());
+        return ResponseEntity.status(ErrorCode.CONCURRENT_MODIFICATION.getHttpStatus())
+                .body(ApiResponse.error(ErrorCode.CONCURRENT_MODIFICATION));
     }
 
     @ExceptionHandler(Exception.class)

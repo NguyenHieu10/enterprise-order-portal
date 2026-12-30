@@ -26,6 +26,7 @@ import org.springframework.stereotype.Component;
 public class JwtTokenProvider {
 
     public static final String CLAIM_USER_ID = "uid";
+    public static final String CLAIM_FULL_NAME = "fn";
     public static final String CLAIM_ROLES = "roles";
     public static final String CLAIM_TOKEN_TYPE = "typ";
 
@@ -88,6 +89,7 @@ public class JwtTokenProvider {
                 .issuer(jwtProperties.issuer().strip())
                 .subject(userDetails.getUsername())
                 .claim(CLAIM_USER_ID, userDetails.getUserId())
+                .claim(CLAIM_FULL_NAME, userDetails.getFullName())
                 .claim(CLAIM_ROLES, userDetails.getRoleCodes())
                 .claim(CLAIM_TOKEN_TYPE, JwtTokenType.ACCESS.name())
                 .issuedAt(Date.from(now))
@@ -215,8 +217,10 @@ public class JwtTokenProvider {
                             .toList()
                     : List.of();
 
+            String fullName = claims.get(CLAIM_FULL_NAME, String.class);
+
             return new JwtClaimsPayload(
-                    userId, username, roles, tokenId, issuedAt.toInstant(), expiration.toInstant());
+                    userId, username, fullName, roles, tokenId, issuedAt.toInstant(), expiration.toInstant());
         } catch (JwtException | IllegalArgumentException ex) {
             throw new BusinessException(ErrorCode.INVALID_TOKEN, "Invalid or expired JWT token", ex);
         }

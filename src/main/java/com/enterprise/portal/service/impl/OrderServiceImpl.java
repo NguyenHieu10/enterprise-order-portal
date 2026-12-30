@@ -69,6 +69,8 @@ public class OrderServiceImpl implements OrderService {
 
     private static final Logger log = LoggerFactory.getLogger(OrderServiceImpl.class);
     private static final int MAX_CUSTOMER_NAME_LENGTH = 100;
+    // Khớp đúng ngưỡng tối đa của cột DECIMAL(15, 2) trên MySQL để chặn lỗi tràn số thành 400 thay vì 500
+    private static final BigDecimal MAX_MONETARY_AMOUNT = new BigDecimal("9999999999999.99");
     private static final DateTimeFormatter ORDER_CODE_DATE_FORMAT = DateTimeFormatter.BASIC_ISO_DATE;
 
     private final ProductRepository productRepository;
@@ -459,9 +461,19 @@ public class OrderServiceImpl implements OrderService {
                     .quantity(entry.getValue())
                     .build();
             orderItem.calculateSubtotal();
+            if (orderItem.getSubtotal().compareTo(MAX_MONETARY_AMOUNT) > 0) {
+                throw new BusinessException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Order item subtotal exceeds maximum supported amount");
+            }
             order.addItem(orderItem);
         }
         order.recalculateTotalAmount();
+        if (order.getTotalAmount().compareTo(MAX_MONETARY_AMOUNT) > 0) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Order total amount exceeds maximum supported amount");
+        }
 
         Order savedOrder = orderRepository.saveAndFlush(order);
         // Phát event trong transaction để OrderLifecycleEventListener chỉ chạy ở pha AFTER_COMMIT

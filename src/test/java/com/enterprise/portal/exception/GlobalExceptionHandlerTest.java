@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -19,6 +20,7 @@ import com.enterprise.portal.dto.request.validation.ValidSku;
 import com.enterprise.portal.dto.response.ApiResponse;
 import com.enterprise.portal.dto.response.FieldErrorDetail;
 import com.enterprise.portal.util.TraceIdFilter;
+import jakarta.persistence.OptimisticLockException;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Valid;
@@ -37,6 +39,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -117,6 +120,30 @@ class GlobalExceptionHandlerTest {
         assertEquals(HttpStatus.NOT_FOUND, notFoundResponse.getStatusCode());
         assertNotNull(notFoundResponse.getBody());
         assertEquals(ErrorCode.RESOURCE_NOT_FOUND.getCode(), notFoundResponse.getBody().code());
+
+        // Kiểm tra nhánh 409 OptimisticLock (xung đột @Version giữa sửa sản phẩm và đơn hàng trừ tồn kho)
+        ResponseEntity<ApiResponse<Void>> conflictResponse = handler.handleOptimisticLockConflict(
+                new ObjectOptimisticLockingFailureException("Product", 1L),
+                new MockHttpServletRequest("PUT", "/api/v1/products/1"));
+        assertEquals(HttpStatus.CONFLICT, conflictResponse.getStatusCode());
+        assertNotNull(conflictResponse.getBody());
+        assertEquals(ErrorCode.CONCURRENT_MODIFICATION.getCode(), conflictResponse.getBody().code());
+
+        ResponseEntity<ApiResponse<Void>> jpaConflictResponse = handler.handleOptimisticLockConflict(
+                new OptimisticLockException("Row updated by another transaction"),
+                new MockHttpServletRequest("PUT", "/api/v1/products/1"));
+        assertEquals(HttpStatus.CONFLICT, jpaConflictResponse.getStatusCode());
+
+        // Kiểm tra nhánh 405 Method Not Allowed & 415 Unsupported Media Type qua MockMvc
+        mockMvc.perform(delete("/test/ok"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.code").value(ErrorCode.METHOD_NOT_ALLOWED.getCode()));
+
+        mockMvc.perform(post("/test/products")
+                        .contentType(MediaType.TEXT_PLAIN)
+                        .content("plain text"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.code").value(ErrorCode.UNSUPPORTED_MEDIA_TYPE.getCode()));
     }
 
     @Test

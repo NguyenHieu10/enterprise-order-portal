@@ -199,6 +199,21 @@ class OrderServiceImplUnitTest {
     }
 
     @Test
+    @DisplayName("Rejects order whose total amount overflows DECIMAL(15,2) with 400 VALIDATION_ERROR")
+    void placeOrder_shouldRejectMonetaryTotalOverflowingDecimal15_2() {
+        Product expensive = product(99L, "SKU-EXP", "Luxury Server", "999999999999.99", 50, ProductStatus.ACTIVE);
+        when(productRepository.findAllById(any())).thenReturn(List.of(expensive));
+        when(productRepository.deductStockAtomically(
+                eq(99L), eq(20), eq(ProductStatus.ACTIVE), eq(ProductStatus.OUT_OF_STOCK), any(LocalDateTime.class)))
+                .thenReturn(1);
+
+        PlaceOrderRequest hugeTotalReq = new PlaceOrderRequest(List.of(new OrderItemRequest(99L, 20)));
+        assertBusinessError(() -> orderService.placeOrder(hugeTotalReq, 1L, "Alice"), ErrorCode.VALIDATION_ERROR);
+        verify(orderRepository, never()).saveAndFlush(any(Order.class));
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
     @DisplayName("PCL-ORD-03: Resolves exact ErrorCode when atomic stock deduction updates zero rows")
     void placeOrderAtomic_shouldDistinguishDiscontinuedInsufficientStockAndDeletedProduct() {
         PlaceOrderRequest request = new PlaceOrderRequest(List.of(new OrderItemRequest(5L, 2)));

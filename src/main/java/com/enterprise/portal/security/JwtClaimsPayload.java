@@ -9,12 +9,14 @@ import java.util.List;
 public record JwtClaimsPayload(
         Long userId,
         String username,
+        String fullName,
         List<String> roles,
         String tokenId,
         Instant issuedAt,
         Instant expiresAt) {
 
     public JwtClaimsPayload {
+        fullName = fullName == null ? "" : fullName.strip();
         roles = roles == null ? List.of() : List.copyOf(roles);
     }
 }
