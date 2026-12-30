@@ -17,7 +17,7 @@ import org.testcontainers.utility.DockerImageName;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-abstract class AbstractTestcontainersIntegrationTest {
+public abstract class AbstractTestcontainersIntegrationTest {
 
     // Dùng package Testcontainers 2.x chuẩn (org.testcontainers.mysql / org.testcontainers.mongodb) để sạch 0 deprecation
     protected static final MySQLContainer MYSQL = new MySQLContainer(DockerImageName.parse("mysql:8.0"))

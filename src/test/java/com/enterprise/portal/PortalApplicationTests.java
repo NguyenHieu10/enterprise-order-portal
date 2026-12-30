@@ -1,13 +1,11 @@
 package com.enterprise.portal;
 
+import com.enterprise.portal.integration.AbstractTestcontainersIntegrationTest;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.SpringBootTest;
 
-@SpringBootTest
-class PortalApplicationTests {
+class PortalApplicationTests extends AbstractTestcontainersIntegrationTest {
 
-	@Test
-	void contextLoads() {
-	}
-
+    @Test
+    void contextLoads() {
+    }
 }

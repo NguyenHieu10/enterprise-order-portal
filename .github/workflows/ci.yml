@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    name: Fast Unit & Standalone Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Compile sources and tests with deprecation checks
+        run: |
+          chmod +x mvnw
+          ./mvnw -B test-compile "-Dmaven.compiler.showDeprecation=true"
+
+      - name: Run pure unit and standalone tests (0 Docker, 0 DB)
+        run: |
+          ./mvnw -B test "-Dtest=DataFoundationUnitTest,GlobalExceptionHandlerTest,InMemoryTtlCacheEdgeCaseUnitTest,InMemoryTtlCacheTest,OrderAsyncProcessingTest,OrderDashboardAggregatorTest,OrderServiceImplUnitTest,OrderStatisticsServiceTest,PortalAopAspectsTest,ProductCrudApiTest,ProductServiceImplUnitTest,SecureDefaultsConfigTest,SpringCoreInternalsTest"
+
+  integration-and-docker:
+    name: Full Integration, Testcontainers & Docker Build
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Grant execute permission to Maven Wrapper
+        run: chmod +x mvnw
+
+      - name: Start local infrastructure containers (MySQL 8.0, MongoDB 7.0, Redis 7.2)
+        run: docker compose up -d mysql-db mongo-db redis-cache --wait
+
+      - name: Run full test suite (Unit + Integration + Testcontainers 2.0.5)
+        run: ./mvnw -B clean test "-Dmaven.compiler.showDeprecation=true"
+
+      - name: Validate Docker Compose config and build production image
+        run: |
+          docker compose config --quiet
+          docker build -t enterprise-order-portal:ci .
+
+      - name: Print infrastructure logs on failure
+        if: failure()
+        run: docker compose logs --tail=50 mysql-db mongo-db redis-cache
+
+      - name: Tear down infrastructure containers and volumes
+        if: always()
+        run: docker compose down -v --remove-orphans
