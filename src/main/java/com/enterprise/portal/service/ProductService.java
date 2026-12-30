@@ -18,7 +18,11 @@ public interface ProductService {
 
     ProductResponse create(CreateProductRequest request);
 
-    ProductResponse update(Long id, UpdateProductRequest request);
+    default ProductResponse update(Long id, UpdateProductRequest request) {
+        return update(id, request, false);
+    }
+
+    ProductResponse update(Long id, UpdateProductRequest request, boolean adminActor);
 
     ProductResponse adjustStock(Long id, AdjustStockRequest request);
 

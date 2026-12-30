@@ -1,6 +1,8 @@
 server:
   port: 8080
   shutdown: graceful
+  # Mặc định tắt tin cậy X-Forwarded-For để chống IP spoofing; bật native/framework khi triển khai sau Reverse Proxy tin cậy
+  forward-headers-strategy: ${SERVER_FORWARD_HEADERS_STRATEGY:none}
 
 spring:
   application:

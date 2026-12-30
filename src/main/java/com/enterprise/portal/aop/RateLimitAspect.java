@@ -87,21 +87,13 @@ public class RateLimitAspect {
         return "ip-" + sanitizeSegment(extractClientIp(request));
     }
 
-    private static String extractClientIp(HttpServletRequest request) {
-        // Giả định ứng dụng chạy sau Reverse Proxy tin cậy (Nginx đã ghi đè X-Forwarded-For) để tránh IP spoofing
-        String forwardedFor = request.getHeader("X-Forwarded-For");
-        if (forwardedFor != null && !forwardedFor.isBlank()) {
-            int commaIndex = forwardedFor.indexOf(',');
-            String firstHop = commaIndex >= 0 ? forwardedFor.substring(0, commaIndex) : forwardedFor;
-            if (!firstHop.isBlank()) {
-                return firstHop;
-            }
-        }
-        String remoteAddr = request.getRemoteAddr();
-        return (remoteAddr == null || remoteAddr.isBlank()) ? "unknown" : remoteAddr;
+    public static String extractClientIp(HttpServletRequest request) {
+        // Không tự tin raw X-Forwarded-For để chống IP spoofing; khi chạy sau Reverse Proxy tin cậy, bật server.forward-headers-strategy
+        String remoteAddr = request != null ? request.getRemoteAddr() : null;
+        return (remoteAddr == null || remoteAddr.isBlank()) ? "unknown" : remoteAddr.strip();
     }
 
-    private static String sanitizeSegment(String raw) {
+    public static String sanitizeSegment(String raw) {
         // Thay mọi ký tự lạ/khoảng trắng/dấu ':' (IPv6) thành '_' để không làm vỡ RedisKeys.rateLimitKey()
         String cleaned = UNSAFE_SEGMENT_CHARS.matcher(raw.strip()).replaceAll("_");
         if (cleaned.length() > MAX_SEGMENT_LENGTH) {

@@ -245,6 +245,33 @@ class ProductServiceImplUnitTest {
     }
 
     @Test
+    @DisplayName("update rejects STAFF transitioning into or out of DISCONTINUED and allows ADMIN")
+    void update_shouldEnforceAdminRoleForDiscontinuedTransitions() {
+        Product activeProduct = product(21L, "SKU-21", 5, ProductStatus.ACTIVE);
+        UpdateProductRequest discontinueReq = new UpdateProductRequest(
+                "Laptop", "LAPTOP", new BigDecimal("1500.00"), ProductStatus.DISCONTINUED);
+        when(productRepository.findById(21L)).thenReturn(Optional.of(activeProduct));
+
+        // STAFF (adminActor = false) không được chuyển ACTIVE -> DISCONTINUED
+        assertBusinessError(() -> productService.update(21L, discontinueReq, false), ErrorCode.FORBIDDEN);
+        verify(productRepository, never()).save(any(Product.class));
+
+        // STAFF cũng không được mở lại sản phẩm đang DISCONTINUED -> ACTIVE
+        Product discontinuedProduct = product(22L, "SKU-22", 5, ProductStatus.DISCONTINUED);
+        UpdateProductRequest reactivateReq = new UpdateProductRequest(
+                "Laptop", "LAPTOP", new BigDecimal("1500.00"), ProductStatus.ACTIVE);
+        when(productRepository.findById(22L)).thenReturn(Optional.of(discontinuedProduct));
+        assertBusinessError(() -> productService.update(22L, reactivateReq, false), ErrorCode.FORBIDDEN);
+        verify(productRepository, never()).save(any(Product.class));
+
+        // ADMIN (adminActor = true) được phép chuyển sang DISCONTINUED và mở lại ACTIVE
+        ProductResponse discontinuedResp = sampleProductResponse(21L, "SKU-21", 5, ProductStatus.DISCONTINUED);
+        when(productRepository.save(activeProduct)).thenReturn(activeProduct);
+        when(productMapper.toResponse(activeProduct)).thenReturn(discontinuedResp);
+        assertThat(productService.update(21L, discontinueReq, true)).isSameAs(discontinuedResp);
+    }
+
+    @Test
     @DisplayName("PCL-PRD-06: Validates stock delta, distinguishes 404 vs 409 on zero updated rows, and invalidates cache")
     void adjustStock_shouldValidateDeltaDistinguishNotFoundVsInsufficientAndInvalidateCache() {
         assertThatThrownBy(() -> productService.adjustStock(1L, null))

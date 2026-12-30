@@ -1,5 +1,7 @@
 package com.enterprise.portal.config;
 
+import com.enterprise.portal.aop.RateLimitStore;
+import com.enterprise.portal.security.AdminLoginRateLimitFilter;
 import com.enterprise.portal.security.JwtAuthenticationFilter;
 import com.enterprise.portal.security.JwtTokenProvider;
 import com.enterprise.portal.security.RestAccessDeniedHandler;
@@ -48,6 +50,7 @@ public class SecurityConfig {
     private final TokenBlacklistService tokenBlacklistService;
     private final RestAuthenticationEntryPoint authenticationEntryPoint;
     private final RestAccessDeniedHandler accessDeniedHandler;
+    private final RateLimitStore rateLimitStore;
 
     @Bean
     @Order(1)
@@ -145,7 +148,11 @@ public class SecurityConfig {
                         .logoutSuccessUrl("/admin/login?logout")
                         .invalidateHttpSession(true)
                         .deleteCookies("JSESSIONID"))
-                .exceptionHandling(ex -> ex.accessDeniedPage("/admin/403"));
+                .exceptionHandling(ex -> ex.accessDeniedPage("/admin/403"))
+                // Chặn brute-force POST /admin/login trước khi Spring Security chạy BCrypt
+                .addFilterBefore(
+                        new AdminLoginRateLimitFilter(rateLimitStore),
+                        UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }
 

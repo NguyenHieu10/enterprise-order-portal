@@ -72,8 +72,13 @@ class PortalAopAspectsTest {
             assertEquals(ErrorCode.RATE_LIMIT_EXCEEDED, rejected.getErrorCode());
             assertEquals(HttpStatus.TOO_MANY_REQUESTS, rejected.getErrorCode().getHttpStatus());
 
-            // Client 2 đi qua reverse proxy với X-Forwarded-For nhiều hop + khoảng trắng -> vẫn có quota độc lập
+            // Giả mạo X-Forwarded-For từ cùng remoteAddr (192.168.1.10) KHÔNG thể vượt qua rate limit
             bindHttpRequest("192.168.1.10", " 203.0.113.5 , 10.0.0.1 ", null);
+            BusinessException spoofRejected = assertThrows(BusinessException.class, sampleService::ipLimitedEndpoint);
+            assertEquals(ErrorCode.RATE_LIMIT_EXCEEDED, spoofRejected.getErrorCode());
+
+            // Client 2 với remoteAddr thật khác biệt (203.0.113.5) -> có quota độc lập
+            bindHttpRequest("203.0.113.5", null, null);
             assertEquals(3, sampleService.ipLimitedEndpoint());
 
             // Client 3 dùng địa chỉ IPv6 chứa dấu ':' -> sanitize sạch, không làm vỡ RedisKeys.rateLimitKey()

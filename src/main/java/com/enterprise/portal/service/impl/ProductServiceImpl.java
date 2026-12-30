@@ -105,11 +105,20 @@ public class ProductServiceImpl implements ProductService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ProductResponse update(Long id, UpdateProductRequest request) {
+    public ProductResponse update(Long id, UpdateProductRequest request, boolean adminActor) {
         if (request == null) {
             throw new IllegalArgumentException("request must not be null");
         }
         Product product = findProductOrThrow(id);
+        boolean changesDiscontinued = product.getStatus() != request.status()
+                && (product.getStatus() == ProductStatus.DISCONTINUED
+                        || request.status() == ProductStatus.DISCONTINUED);
+        // Chặn STAFF lách luật DELETE /{id} bằng cách tự đổi trạng thái vào hoặc ra khỏi DISCONTINUED
+        if (changesDiscontinued && !adminActor) {
+            throw new BusinessException(
+                    ErrorCode.FORBIDDEN,
+                    "Only administrators can transition products into or out of DISCONTINUED");
+        }
         if (request.status() == ProductStatus.ACTIVE && product.getStock() == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Cannot set status to ACTIVE when stock is zero");
         }

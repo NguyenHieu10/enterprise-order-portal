@@ -9,6 +9,8 @@ import com.enterprise.portal.dto.request.UpdateProductRequest;
 import com.enterprise.portal.dto.response.ApiResponse;
 import com.enterprise.portal.dto.response.PageResponse;
 import com.enterprise.portal.dto.response.ProductResponse;
+import com.enterprise.portal.entity.mysql.Role;
+import com.enterprise.portal.security.PortalUserDetails;
 import com.enterprise.portal.service.ProductService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -17,6 +19,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
@@ -71,8 +74,10 @@ public class ProductController {
     @Operation(summary = "Update product metadata")
     public ApiResponse<ProductResponse> updateProduct(
             @PathVariable Long id,
-            @Valid @RequestBody UpdateProductRequest request) {
-        return ApiResponse.ok(productService.update(id, request), "Product updated successfully");
+            @Valid @RequestBody UpdateProductRequest request,
+            @AuthenticationPrincipal PortalUserDetails principal) {
+        boolean adminActor = principal != null && principal.getRoleCodes().contains(Role.ROLE_ADMIN);
+        return ApiResponse.ok(productService.update(id, request, adminActor), "Product updated successfully");
     }
 
     @PatchMapping("/{id}/stock")

@@ -1,5 +1,6 @@
 package com.enterprise.portal.controller.api;
 
+import com.enterprise.portal.aop.RateLimit;
 import com.enterprise.portal.dto.request.LoginRequest;
 import com.enterprise.portal.dto.request.LogoutRequest;
 import com.enterprise.portal.dto.request.RefreshTokenRequest;
@@ -43,6 +44,7 @@ public class AuthController {
     private final AuthService authService;
 
     @PostMapping("/register")
+    @RateLimit(maxRequests = 10, windowSeconds = 60, key = "auth.register", keyBy = RateLimit.KeyStrategy.IP)
     @Operation(summary = "Register a new customer account", description = "Public endpoint creating a customer account with BCrypt password hashing.")
     @SecurityRequirements
     public ResponseEntity<ApiResponse<UserProfileResponse>> register(@Valid @RequestBody RegisterRequest request) {
@@ -52,6 +54,7 @@ public class AuthController {
     }
 
     @PostMapping("/login")
+    @RateLimit(maxRequests = 10, windowSeconds = 60, key = "auth.login", keyBy = RateLimit.KeyStrategy.IP)
     @Operation(summary = "Authenticate and issue JWT tokens", description = "Public endpoint returning short-lived access token and rotatable refresh token.")
     @SecurityRequirements
     public ResponseEntity<ApiResponse<AuthTokenResponse>> login(@Valid @RequestBody LoginRequest request) {

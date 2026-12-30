@@ -55,6 +55,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.MediaType;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
@@ -76,6 +77,7 @@ class ProductCrudApiTest {
         this.productServiceMock = mock(ProductService.class);
         this.mockMvc = MockMvcBuilders.standaloneSetup(new ProductController(this.productServiceMock))
                 .setControllerAdvice(new GlobalExceptionHandler())
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .addFilters(new TraceIdFilter())
                 .setValidator(this.validator)
                 .build();
@@ -159,7 +161,7 @@ class ProductCrudApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.id").value(1));
 
-        when(productServiceMock.update(eq(1L), any(UpdateProductRequest.class))).thenReturn(item);
+        when(productServiceMock.update(eq(1L), any(UpdateProductRequest.class), eq(false))).thenReturn(item);
         mockMvc.perform(put("/api/v1/products/1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"MacBook Pro\",\"category\":\"LAPTOP\",\"price\":2500.00,\"status\":\"ACTIVE\"}"))

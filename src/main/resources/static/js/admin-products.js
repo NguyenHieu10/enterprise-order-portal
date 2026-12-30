@@ -307,7 +307,11 @@
             $("#productFormName").val(product.name || "");
             $("#productFormCategory").val(product.category || "");
             $("#productFormPrice").val(product.price != null ? product.price : "");
-            $("#productFormStatus").val(product.status || "ACTIVE");
+            const $statusSelect = $("#productFormStatus");
+            $statusSelect.val(product.status || "ACTIVE");
+            // Khóa chuyển vào/ra khỏi DISCONTINUED trên UI cho STAFF để đồng bộ với quyền ADMIN trên backend
+            $statusSelect.prop("disabled", !isAdmin && product.status === "DISCONTINUED");
+            $statusSelect.find("option[value='DISCONTINUED']").prop("disabled", !isAdmin);
             $("#productFormStockGroup").addClass("d-none");
             $("#productFormStatusGroup").removeClass("d-none");
             const modal = getModal("productFormModal");
