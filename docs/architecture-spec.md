@@ -61,7 +61,7 @@ com.enterprise.portal
 
 ## 3. Thiết Kế Cơ Sở Dữ Liệu Quan Hệ (MySQL 8.0)
 
-Cơ sở dữ liệu `order_portal_db` sử dụng InnoDB và `utf8mb4_unicode_ci`. Schema và dữ liệu khởi tạo được quản lý tập trung bằng Flyway (`V1__init_schema.sql`, `V2__seed_initial_data.sql`, `V3__seed_demo_users_and_products.sql` tại `src/main/resources/db/migration/`) kết hợp `spring.jpa.hibernate.ddl-auto: validate`.
+Cơ sở dữ liệu `order_portal_db` sử dụng InnoDB và `utf8mb4_unicode_ci`. Schema chính thức được quản lý tập trung bằng Flyway tại `src/main/resources/db/migration/` (`V1__init_schema.sql`, `V2__seed_initial_data.sql`, `V3__add_order_idempotency_and_created_index.sql`) kết hợp `spring.jpa.hibernate.ddl-auto: validate`. Dữ liệu tài khoản/sản phẩm demo cho local được cô lập tại `src/main/resources/db/local-seed/R__seed_demo_users_and_products.sql` và **chỉ chạy khi kích hoạt tường minh profile `dev`** (`SPRING_PROFILES_ACTIVE=dev`).
 
 ### 3.1. Danh Sách Bảng & Ràng Buộc Dữ Liệu
 
@@ -71,10 +71,10 @@ Cơ sở dữ liệu `order_portal_db` sử dụng InnoDB và `utf8mb4_unicode_c
 | `users` | PK `id`; UNIQUE `username` | `username VARCHAR(50)`, `password_hash VARCHAR(255)` (BCrypt), `full_name VARCHAR(100)`, `status VARCHAR(20)` (`ACTIVE`, `LOCKED`), `created_at DATETIME(6)`. |
 | `user_roles` | PK tổ hợp `(user_id, role_id)` | FK `fk_user_roles_user` -> `users.id`; FK `fk_user_roles_role` -> `roles.id`. |
 | `products` | PK `id`; UNIQUE `idx_products_sku (sku)` | `sku VARCHAR(50)`, `name VARCHAR(150)`, `category VARCHAR(50)`, `price DECIMAL(15,2)`, `stock INT >= 0`, `status VARCHAR(20)` (`ACTIVE`, `OUT_OF_STOCK`, `DISCONTINUED`), `version BIGINT` (`@Version`), `created_at`, `updated_at`. |
-| `orders` | PK `id`; UNIQUE `idx_orders_code (order_code)` | `order_code VARCHAR(32)` (`ORD-YYYYMMDD-XXXXXXXX`), `customer_id BIGINT`, `customer_name VARCHAR(100)` (snapshot tại thời điểm đặt), `status VARCHAR(20)`, `total_amount DECIMAL(15,2)`, `version BIGINT` (`@Version`), `created_at`, `updated_at`. |
+| `orders` | PK `id`; UNIQUE `idx_orders_code (order_code)`; UNIQUE `uk_orders_customer_idempotency (customer_id, idempotency_key)` | `order_code VARCHAR(32)` (`ORD-YYYYMMDD-XXXXXXXX`), `idempotency_key VARCHAR(64) NULL`, `customer_id BIGINT`, `customer_name VARCHAR(100)` (snapshot họ tên thật từ JWT claim `fn`), `status VARCHAR(20)`, `total_amount DECIMAL(15,2)`, `version BIGINT` (`@Version`), `created_at`, `updated_at`. |
 | `order_items` | PK `id`; FK `fk_order_items_order` -> `orders.id` (`ON DELETE CASCADE`) | `order_id BIGINT`, `product_id BIGINT`, `product_name_snapshot VARCHAR(150)`, `unit_price DECIMAL(15,2)`, `quantity INT`, `subtotal DECIMAL(15,2)`. **Ràng buộc:** PHẢI lưu snapshot `product_name_snapshot` và `unit_price` lúc đặt hàng để dữ liệu hóa đơn không bị thay đổi khi master data `products` cập nhật giá hoặc tên. |
 
-**Quy tắc thay đổi Schema (Schema Migration Policy):** Mọi thay đổi bảng, cột hoặc constraint (ví dụ bổ sung `UNIQUE(idempotency_key)` trên `orders` để gia cố lớp bảo vệ DB khi triển khai đa vùng) PHẢI phát hành qua Flyway migration mới từ `V4__*.sql` trở đi theo nguyên tắc backward-compatible; KHÔNG ĐƯỢC sửa trực tiếp các file migration đã phát hành (`V1`–`V3`).
+**Quy tắc thay đổi Schema (Schema Migration Policy):** Mọi thay đổi bảng, cột hoặc constraint mới PHẢI phát hành qua Flyway migration mới từ `V4__*.sql` trở đi theo nguyên tắc backward-compatible (Expand-and-Contract); KHÔNG ĐƯỢC sửa trực tiếp các file migration đã phát hành (`V1`–`V3`).
 
 ### 3.2. Chiến Lược Đánh Index (MySQL InnoDB)
 
@@ -85,7 +85,9 @@ Cơ sở dữ liệu `order_portal_db` sử dụng InnoDB và `utf8mb4_unicode_c
 | `products` | `idx_products_sku` (`UNIQUE`) | `(sku)` | Đảm bảo SKU duy nhất và phục vụ bulk upsert CSV |
 | `products` | `idx_products_category_status_price` | `(category, status, price)` | Lọc theo danh mục/trạng thái và sắp xếp theo giá không phát sinh filesort |
 | `orders` | `idx_orders_code` (`UNIQUE`) | `(order_code)` | Tra cứu đơn hàng theo `orderCode` |
-| `orders` | `idx_orders_customer_status_created` | `(customer_id, status, created_at)` | Lịch sử đơn theo khách hàng và lọc đơn trên Backoffice |
+| `orders` | `uk_orders_customer_idempotency` (`UNIQUE`) | `(customer_id, idempotency_key)` | Chốt chặn cuối ở DB chống tạo đơn trùng ngay cả khi Redis mất khóa hoặc quá thời gian chờ khóa InnoDB |
+| `orders` | `idx_orders_customer_status_created` | `(customer_id, status, created_at)` | Lịch sử đơn theo khách hàng (`GET /api/v1/orders/me`) và lọc đơn trên Backoffice |
+| `orders` | `idx_orders_created_at` | `(created_at, id)` | Phục vụ sắp xếp mặc định `ORDER BY created_at DESC, id DESC` ở danh sách đơn Backoffice không cần filesort |
 | `order_items` | `idx_order_items_order_id`, `idx_order_items_product_id` | `(order_id)`, `(product_id)` | Tải danh sách item bằng mệnh đề `IN` trong Two-Step Pagination và tra cứu theo sản phẩm |
 
 ### 3.3. Ràng Buộc Ánh Xạ JPA (`entity/mysql/`)
@@ -154,7 +156,7 @@ Mọi Redis key tuân thủ định dạng `portal:{domain}:{entity}:{identifier
 | :---: | :--- | :--- | :--- |
 | `@Order(1)` | `/api/**` | `STATELESS`, tắt CSRF | `JwtAuthenticationFilter` + JSON `401`/`403`; mở công khai `/api/v1/auth/{register,login,refresh}`; còn lại yêu cầu xác thực + `@PreAuthorize` |
 | `@Order(2)` | `/actuator/**` | `STATELESS`, tắt CSRF | Zero-Trust: mở `/actuator/health{,/liveness,/readiness}` cho probe; chỉ `ROLE_ADMIN` được gọi `/actuator/info`, `/actuator/metrics/**`; chặn mọi endpoint khác bằng `.anyRequest().denyAll()` |
-| `@Order(3)` | `/**` (Backoffice & Docs) | Stateful `HttpSession`, bật CSRF | Mở `/admin/login`, `/admin/403`, `/css/**`, `/js/**`, `/v3/api-docs/**`, `/swagger-ui/**`; chỉ `ROLE_ADMIN`/`ROLE_STAFF` vào `/admin/**`; áp dụng CSP (không `'unsafe-inline'` trên `script-src`), `X-Frame-Options: DENY`, `Referrer-Policy` |
+| `@Order(3)` | `/**` (Backoffice & Docs) | Stateful `HttpSession`, bật CSRF | Mở `/admin/login` (có `AdminLoginRateLimitFilter` 10 req/60s theo IP), `/admin/403`, `/css/**`, `/js/**`, `/v3/api-docs/**`, `/swagger-ui/**` (Swagger mặc định tắt ở `application.yml`, chỉ bật ở profile `dev`); chỉ `ROLE_ADMIN`/`ROLE_STAFF` vào `/admin/**`; `AdminSessionRevocationFilter` hủy ngay phiên SSR khi tài khoản bị khóa; áp dụng CSP (không `'unsafe-inline'` trên `script-src`), `X-Frame-Options: DENY`, `Referrer-Policy` |
 
 ### 6.2. Cấu Trúc Phản Hồi JSON Thống Nhất (`ApiResponse<T>`)
 
@@ -175,8 +177,8 @@ Mọi Redis key tuân thủ định dạng `portal:{domain}:{entity}:{identifier
 
 | Method & Endpoint | Quyền truy cập | Mô tả chức năng & Ràng buộc chính |
 | :--- | :--- | :--- |
-| `POST /api/v1/auth/register` | Công khai | Đăng ký tài khoản `ROLE_CUSTOMER`, băm mật khẩu BCrypt, kiểm tra trùng `username` (`409 DUPLICATE_USERNAME`) |
-| `POST /api/v1/auth/login` | Công khai | Xác thực tài khoản, cấp cặp Access Token (`15 phút`) và Refresh Token (`7 ngày`, lưu Redis) |
+| `POST /api/v1/auth/register` | Công khai | Đăng ký tài khoản `ROLE_CUSTOMER`, băm mật khẩu BCrypt, kiểm tra trùng `username` (`409 DUPLICATE_USERNAME`), giới hạn `@RateLimit` 10 req/60s theo IP |
+| `POST /api/v1/auth/login` | Công khai | Xác thực tài khoản, cấp cặp Access Token (`15 phút`, mang claim `uid`, `fn`, `roles`, `typ=ACCESS`) và Refresh Token (`7 ngày`, lưu Redis), giới hạn `@RateLimit` 10 req/60s theo IP |
 | `POST /api/v1/auth/refresh` | Công khai | Xoay vòng Refresh Token (Refresh Token Rotation): thu hồi token cũ và cấp cặp token mới |
 | `POST /api/v1/auth/logout` | Đã đăng nhập | Đưa `jti` của Access Token hiện tại vào Redis Blacklist và xóa Refresh Token tương ứng |
 | `GET /api/v1/auth/me` | Đã đăng nhập | Trả về thông tin tài khoản hiện tại từ `@AuthenticationPrincipal PortalUserDetails` |
@@ -189,7 +191,7 @@ Mọi Redis key tuân thủ định dạng `portal:{domain}:{entity}:{identifier
 | `GET /api/v1/products` | Đã đăng nhập | Tìm kiếm, lọc (`category`, `status`, khoảng `price`, từ khóa) và phân trang (`size <= 100`, tự nối cột sắp xếp phụ `id` tránh nhảy dòng) |
 | `GET /api/v1/products/{id}` | Đã đăng nhập | Xem chi tiết sản phẩm qua Redis Cache-Aside (Null-Object Cache, TTL Jitter, JVM Single-Flight) |
 | `POST /api/v1/products` | `ADMIN`, `STAFF` | Tạo sản phẩm mới, validate `@ValidSku`, bắt trùng SKU (`409 DUPLICATE_SKU`) và xóa cache sau commit |
-| `PUT /api/v1/products/{id}` | `ADMIN`, `STAFF` | Cập nhật thông tin sản phẩm, chặn đặt `ACTIVE` khi `stock == 0`, xóa cache Redis ở `AFTER_COMMIT` |
+| `PUT /api/v1/products/{id}` | `ADMIN`, `STAFF` | Cập nhật thông tin sản phẩm; chặn đặt `ACTIVE` khi `stock == 0` và chặn đặt `OUT_OF_STOCK` khi `stock > 0` (`400`); chỉ `ADMIN` được đổi trạng thái vào/ra `DISCONTINUED` (`403` với `STAFF`); xóa cache & tăng version Redis ở `AFTER_COMMIT` |
 | `PATCH /api/v1/products/{id}/stock` | `ADMIN`, `STAFF` | Cộng/trừ tồn kho atomic (`delta != 0`, 1 câu `UPDATE` có điều kiện `stock + delta >= 0`), tự cập nhật `OUT_OF_STOCK`/`ACTIVE` và xóa cache |
 | `DELETE /api/v1/products/{id}` | `ADMIN` | Ngừng kinh doanh (soft-delete sang `DISCONTINUED`) và xóa cache Redis ở `AFTER_COMMIT` |
 | `GET /api/v1/products/{productId}/specs` | Đã đăng nhập | Lấy bộ thông số kỹ thuật động của sản phẩm từ MongoDB (`product_specifications`) |
@@ -203,7 +205,8 @@ Mọi Redis key tuân thủ định dạng `portal:{domain}:{entity}:{identifier
 | :--- | :--- | :--- |
 | `POST /api/v1/orders` | `CUSTOMER`, `STAFF`, `ADMIN` | Đặt đơn mới; bắt buộc header `Idempotency-Key` (`8–64` ký tự), trừ tồn kho atomic không cho âm kho, áp dụng `@RateLimit` |
 | `GET /api/v1/orders` | `ADMIN`, `STAFF` | Danh sách đơn hàng phân trang dùng Two-Step Pagination (tránh N+1 và phân trang trong RAM) |
-| `GET /api/v1/orders/{id}` | `ADMIN`, `STAFF` | Xem chi tiết đơn hàng kèm toàn bộ danh sách `orderItems` |
+| `GET /api/v1/orders/me` | `CUSTOMER`, `STAFF`, `ADMIN` | Danh sách đơn hàng của chính người dùng đăng nhập (luôn ép `customerId` từ JWT phía server chống IDOR) |
+| `GET /api/v1/orders/{id}` | Chủ đơn, `STAFF`, `ADMIN` | Xem chi tiết đơn hàng kèm toàn bộ danh sách `orderItems` (kiểm tra chống IDOR phía server với `CUSTOMER`) |
 | `GET /api/v1/orders/code/{orderCode}` | `ADMIN`, `STAFF` | Tra cứu chi tiết đơn hàng theo mã đơn (`ORD-YYYYMMDD-XXXXXXXX`) |
 | `PATCH /api/v1/orders/{id}/status` | `ADMIN`, `STAFF` | Chuyển trạng thái đơn theo State Machine dưới khóa bi quan `SELECT ... FOR UPDATE` (chặn truyền trực tiếp `CANCELLED`) |
 | `POST /api/v1/orders/{id}/cancel` | Chủ đơn, `STAFF`, `ADMIN` | Kiểm tra chống IDOR phía server, hủy đơn và hoàn tồn kho atomic theo thứ tự `productId` tăng dần |
@@ -240,22 +243,26 @@ Mọi Redis key tuân thủ định dạng `portal:{domain}:{entity}:{identifier
 
 - **Chống âm kho & Triệt tiêu Deadlock:** Trừ tồn kho mặc định bằng 1 câu `UPDATE` atomic có điều kiện (`UPDATE products SET status = ..., stock = stock - :qty, version = version + 1 WHERE id = :id AND status = 'ACTIVE' AND stock >= :qty`) — kiểm tra đủ hàng và trừ kho trong cùng một bước để không bị race condition. Mọi thao tác trừ hoặc hoàn kho nhiều sản phẩm trong một đơn PHẢI sắp xếp theo `productId` tăng dần (`Lock Ordering`) để tránh Deadlock trên InnoDB. Hệ thống hỗ trợ thêm `PESSIMISTIC_LOCK` (`SELECT ... FOR UPDATE`) và `OPTIMISTIC_LOCK` (`@Version`, tối đa 5 lần retry) để đối chiếu.
 - **Ranh giới Transaction ngắn:** KHÔNG ĐƯỢC thực hiện ghi MongoDB, thao tác Redis hay gọi mạng bên trong `@Transactional` của MySQL. Xóa cache sản phẩm và ghi audit log bất đồng bộ PHẢI chạy qua `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)`.
-- **Cô lập Idempotency:** Khóa `Idempotency-Key` trên Redis PHẢI gắn tiền tố `customerId` (`{customerId}:{key}`) kèm mã băm canonical `SHA-256` của payload để chống Cross-User Replay và phát hiện lệch dữ liệu (`409 DUPLICATE_IDEMPOTENCY_KEY`).
+- **Cô lập Idempotency 2 tầng (Redis + MySQL):** Khóa `Idempotency-Key` trên Redis gắn tiền tố `customerId` (`{customerId}:{key}`), TTL khóa tạm `60s` (> `50s` InnoDB lock wait), gắn `ownerToken` giải phóng bằng Lua CAS (`releaseIfOwner`) kèm mã băm canonical `SHA-256`; ở tầng MySQL chốt thêm `UNIQUE KEY uk_orders_customer_idempotency (customer_id, idempotency_key)` để phục hồi replay hoặc báo `409` ngay cả khi Redis mất khóa sau commit.
+- **Chống Stale Product Cache & Bảo mật cấu hình:** `RedisProductCacheService` sử dụng epoch key `portal:cache:product:ver:{id}` (Lua CAS chỉ ghi khi version chưa bị tăng trong lúc luồng đọc đang query MySQL). Cấu hình gốc `application.yml` vận hành theo nguyên tắc **Secure by Default (Fail-Closed)**: không fallback `JWT_SECRET` hay mật khẩu local, tắt `springdoc` mặc định, `server.forward-headers-strategy: none` chống giả mạo `X-Forwarded-For`.
 - **Thông số Connection Pool & Giám sát (NFRs):**
   - `OrderPortalHikariPool`: cấu hình fixed-size `maximum-pool-size = minimum-idle = 10`, `connection-timeout = 5000ms`, `max-lifetime = 1740000ms` (nhỏ hơn MySQL `wait_timeout`), `keepalive-time = 300000ms`, `leak-detection-threshold = 10000ms`, bật cache server-side prepared statement của MySQL (`250`).
   - Custom Health (`hikariPool`, `orderAsyncPool`): trả trạng thái `DEGRADED` (HTTP `200`, `status.order: down,out-of-service,degraded,up,unknown`) khi có luồng đang chờ kết nối (`threadsAwaitingConnection > 0`) hoặc hàng đợi async >= `90%`; chỉ trả `DOWN` (HTTP `503`) khi pool đóng/hỏng.
   - Micrometer ghi histogram `http.server.requests` tại các phân vị `p50`, `p95`, `p99` và ngưỡng SLO `50ms`, `200ms`, `500ms`, `1s`; business counters chỉ tăng ở pha `AFTER_COMMIT` để không đếm ảo khi rollback.
-- **Xử lý ngoại lệ & An toàn Log:** Toàn bộ lỗi dịch tập trung đúng 1 lần tại `GlobalExceptionHandler` (lỗi 4xx log `WARN` gọn 1 dòng, lỗi 5xx log `ERROR` kèm full stack trace); KHÔNG ĐƯỢC trả raw `ex.getMessage()` cho lỗi 500, lỗi SQL hay lỗi parse JSON; luôn lọc CRLF trên `X-Trace-Id` và dọn `MDC` trong `finally`.
+- **Xử lý ngoại lệ & An toàn Log:** Toàn bộ lỗi dịch tập trung đúng 1 lần tại `GlobalExceptionHandler` (gồm `409` cho Optimistic Lock, `405` Method Not Allowed, `415` Unsupported Media Type, `400` khi tổng tiền tràn `DECIMAL(15, 2)`; 4xx log `WARN` gọn 1 dòng, 5xx log `ERROR` kèm full stack trace); KHÔNG ĐƯỢC trả raw `ex.getMessage()` cho lỗi 500, lỗi SQL hay lỗi parse JSON; luôn lọc CRLF trên `X-Trace-Id` và dọn `MDC` trong `finally`.
+- **Known Trade-offs & Production Evolution:**
+  - *Audit Log:* Hiện đẩy bất đồng bộ vào bounded `orderAsyncExecutor` ở `AFTER_COMMIT` để không làm chậm luồng đặt hàng; nếu yêu cầu nghiệp vụ cam kết 0% mất log khi pod crash đột ngột hoặc MongoDB gián đoạn kéo dài, cần nâng cấp sang **Transactional Outbox Table** trên MySQL kèm worker đọc/retry.
+  - *Rate Limiting:* Hiện dùng `InMemoryRateLimitStore` (`ConcurrentHashMap` tự dọn bucket) cho đơn node; khi scale ngang nhiều replica cần chuyển sang triển khai Redis Lua sliding-window trên cùng interface `RateLimitStore`.
 
 ---
 
-## 8. Dữ Liệu Khởi Tạo Môi Trường Local / Demo (`V2` & `V3`)
+## 8. Cấu Hình Local (`dev`) & Dữ Liệu Khởi Tạo Demo (`V2` & `R__local-seed`)
 
-Khi khởi động ứng dụng lần đầu, Flyway tự động nạp dữ liệu nền cơ bản (`roles`, `users`, `user_roles`, `products`) để kiểm thử ngay toàn bộ luồng xác thực, phân quyền RBAC, tìm kiếm sản phẩm và đặt/hủy đơn mà không cần thao tác SQL thủ công. Hệ thống **không** chèn sẵn đơn hàng (`orders = 0`) để giữ nguyên số liệu tồn kho ban đầu cho các kịch bản test đặt hàng.
+Ứng dụng áp dụng **Secure by Default**: file `application.yml` gốc không chứa secret hay mật khẩu local và tắt Swagger UI. Để chạy local với Docker Compose, bắt buộc truyền `JWT_SECRET` (>= 256-bit Base64, xem hướng dẫn tự sinh trong `.env.example`) và kích hoạt tường minh `SPRING_PROFILES_ACTIVE=dev` (sử dụng `application-dev.yml`). Khi chạy profile `dev`, Flyway tự động nạp thêm dữ liệu mẫu từ `src/main/resources/db/local-seed/R__seed_demo_users_and_products.sql` (chỉ nạp `users`, `user_roles`, `products`; `orders = 0`).
 
-> **Lưu ý bảo mật:** Các tài khoản mẫu bên dưới chỉ phục vụ môi trường phát triển và đánh giá cục bộ (local/demo). Khi triển khai Production PHẢI tách migration dữ liệu mẫu hoặc xoay vòng/vô hiệu hóa toàn bộ mật khẩu mặc định.
+> **Lưu ý bảo mật:** Các tài khoản mẫu bên dưới **chỉ được tạo khi bật profile `dev` ở môi trường local** và hoàn toàn không tồn tại trong `db/migration/` khi triển khai Staging/Production.
 
-### 8.1. Tài Khoản Mẫu (`V3__seed_demo_users_and_products.sql`)
+### 8.1. Tài Khoản Mẫu (`db/local-seed/R__seed_demo_users_and_products.sql` — Chỉ Profile `dev`)
 
 | Username | Password (Local/Demo) | Role | Trạng thái | Kịch bản kiểm thử chính |
 | :--- | :--- | :--- | :--- | :--- |
@@ -264,7 +271,7 @@ Khi khởi động ứng dụng lần đầu, Flyway tự động nạp dữ li�
 | `customer` | `Customer@123456` | `ROLE_CUSTOMER` | `ACTIVE` | Xem danh mục/chi tiết sản phẩm, đặt đơn và tự hủy đơn của chính mình; bị chặn `403` ở `/admin/**` và API quản trị |
 | `locked_user` | `Locked@123456` | `ROLE_CUSTOMER` | `LOCKED` | Kiểm thử luồng từ chối đăng nhập tài khoản bị khóa (`403 ACCOUNT_DISABLED`) |
 
-### 8.2. Danh Mục Sản Phẩm Mẫu (`V2` + `V3`, Tổng 7 Sản Phẩm)
+### 8.2. Danh Mục Sản Phẩm Mẫu (`V2` + `R__local-seed`, Tổng 7 Sản Phẩm ở Profile `dev`)
 
 | SKU | Tên sản phẩm | Danh mục | Giá (VND) | Tồn kho | Trạng thái | Kịch bản kiểm thử |
 | :--- | :--- | :--- | ---: | ---: | :--- | :--- |

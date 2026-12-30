@@ -16,9 +16,12 @@ import com.enterprise.portal.dto.response.PageResponse;
 import com.enterprise.portal.entity.mysql.Order;
 import com.enterprise.portal.entity.mysql.OrderItem;
 import com.enterprise.portal.entity.mysql.OrderStatus;
+import com.enterprise.portal.entity.mysql.Role;
+import com.enterprise.portal.entity.mysql.UserStatus;
 import com.enterprise.portal.exception.BusinessException;
 import com.enterprise.portal.exception.ErrorCode;
 import com.enterprise.portal.exception.GlobalExceptionHandler;
+import com.enterprise.portal.security.PortalUserDetails;
 import com.enterprise.portal.service.OrderMapper;
 import com.enterprise.portal.service.OrderIdempotencyService;
 import com.enterprise.portal.service.OrderQueryService;
@@ -38,6 +41,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.context.annotation.Import;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -271,38 +277,47 @@ class OrderQueryPerformanceTest {
                                 mock(OrderService.class),
                                 mock(OrderIdempotencyService.class)))
                 .setControllerAdvice(new GlobalExceptionHandler())
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .addFilters(new TraceIdFilter())
                 .build();
 
-        // 1. GET /api/v1/orders -> 200 kèm PageResponse và traceId
-        mockMvc.perform(get("/api/v1/orders")
-                        .header(TraceIdFilter.TRACE_ID_HEADER, "trace-ord-web")
-                        .param("customerId", "4001")
-                        .param("page", "0")
-                        .param("size", "5"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.traceId").value("trace-ord-web"))
-                .andExpect(jsonPath("$.data.items.length()").value(1))
-                .andExpect(jsonPath("$.data.items[0].orderCode").value("ORD-WEB-001"))
-                .andExpect(jsonPath("$.data.items[0].items.length()").value(2));
+        PortalUserDetails adminPrincipal = new PortalUserDetails(
+                1L, "perf_admin", "", "Perf Admin", UserStatus.ACTIVE, List.of(Role.ROLE_ADMIN));
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(adminPrincipal, null, adminPrincipal.getAuthorities()));
+        try {
+            // 1. GET /api/v1/orders -> 200 kèm PageResponse và traceId
+            mockMvc.perform(get("/api/v1/orders")
+                            .header(TraceIdFilter.TRACE_ID_HEADER, "trace-ord-web")
+                            .param("customerId", "4001")
+                            .param("page", "0")
+                            .param("size", "5"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.success").value(true))
+                    .andExpect(jsonPath("$.traceId").value("trace-ord-web"))
+                    .andExpect(jsonPath("$.data.items.length()").value(1))
+                    .andExpect(jsonPath("$.data.items[0].orderCode").value("ORD-WEB-001"))
+                    .andExpect(jsonPath("$.data.items[0].items.length()").value(2));
 
-        // 2. GET /api/v1/orders/{id} và /code/{orderCode} -> 200 kèm đủ items
-        mockMvc.perform(get("/api/v1/orders/" + saved.getId()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.orderCode").value("ORD-WEB-001"))
-                .andExpect(jsonPath("$.data.items.length()").value(2));
+            // 2. GET /api/v1/orders/{id} và /code/{orderCode} -> 200 kèm đủ items
+            mockMvc.perform(get("/api/v1/orders/" + saved.getId()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.orderCode").value("ORD-WEB-001"))
+                    .andExpect(jsonPath("$.data.items.length()").value(2));
 
-        mockMvc.perform(get("/api/v1/orders/code/ORD-WEB-001"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.id").value(saved.getId()))
-                .andExpect(jsonPath("$.data.items.length()").value(2));
+            mockMvc.perform(get("/api/v1/orders/code/ORD-WEB-001"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.id").value(saved.getId()))
+                    .andExpect(jsonPath("$.data.items.length()").value(2));
 
-        // 3. Không tồn tại -> 404 ORDER_NOT_FOUND qua GlobalExceptionHandler
-        mockMvc.perform(get("/api/v1/orders/999999"))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.code").value(ErrorCode.ORDER_NOT_FOUND.getCode()));
+            // 3. Không tồn tại -> 404 ORDER_NOT_FOUND qua GlobalExceptionHandler
+            mockMvc.perform(get("/api/v1/orders/999999"))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.success").value(false))
+                    .andExpect(jsonPath("$.code").value(ErrorCode.ORDER_NOT_FOUND.getCode()));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 
     private Order saveOrderWithItems(

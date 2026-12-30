@@ -2,6 +2,7 @@ package com.enterprise.portal.config;
 
 import com.enterprise.portal.aop.RateLimitStore;
 import com.enterprise.portal.security.AdminLoginRateLimitFilter;
+import com.enterprise.portal.security.AdminSessionRevocationFilter;
 import com.enterprise.portal.security.JwtAuthenticationFilter;
 import com.enterprise.portal.security.JwtTokenProvider;
 import com.enterprise.portal.security.RestAccessDeniedHandler;
@@ -24,6 +25,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.context.SecurityContextHolderFilter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 
 /**
@@ -152,7 +154,11 @@ public class SecurityConfig {
                 // Chặn brute-force POST /admin/login trước khi Spring Security chạy BCrypt
                 .addFilterBefore(
                         new AdminLoginRateLimitFilter(rateLimitStore),
-                        UsernamePasswordAuthenticationFilter.class);
+                        UsernamePasswordAuthenticationFilter.class)
+                // Chặn tức thì phiên SSR cũ trên /admin/** khi tài khoản vừa bị khóa qua /users/{id}/lock
+                .addFilterAfter(
+                        new AdminSessionRevocationFilter(tokenBlacklistService),
+                        SecurityContextHolderFilter.class);
         return http.build();
     }
 

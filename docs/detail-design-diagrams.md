@@ -68,12 +68,13 @@ erDiagram
     orders {
         BIGINT id PK "AUTO_INCREMENT"
         VARCHAR order_code UK "VARCHAR(32) NOT NULL idx_orders_code"
+        VARCHAR idempotency_key "VARCHAR(64) NULL UK (customer_id, idempotency_key)"
         BIGINT customer_id "BIGINT NOT NULL logical -> users.id"
         VARCHAR customer_name "VARCHAR(100) NOT NULL immutable snapshot"
         VARCHAR status "VARCHAR(20) NOT NULL OrderStatus"
         DECIMAL total_amount "DECIMAL(15,2) NOT NULL"
         BIGINT version "BIGINT NOT NULL DEFAULT 0 @Version"
-        DATETIME created_at "DATETIME(6) NOT NULL"
+        DATETIME created_at "DATETIME(6) NOT NULL idx_orders_created_at"
         DATETIME updated_at "DATETIME(6) NOT NULL"
     }
 
@@ -128,7 +129,9 @@ erDiagram
 | MySQL 8.0 | `products` | `idx_products_sku` | `(sku)` (`UNIQUE`) | Chặn trùng mã SKU và tra cứu sản phẩm theo SKU |
 | MySQL 8.0 | `products` | `idx_products_category_status_price` | `(category, status, price)` | Lọc catalog theo `category` + `status` kết hợp sắp xếp theo `price` không filesort |
 | MySQL 8.0 | `orders` | `idx_orders_code` | `(order_code)` (`UNIQUE`) | Tra cứu đơn nhanh tại `GET /api/v1/orders/code/{orderCode}` |
-| MySQL 8.0 | `orders` | `idx_orders_customer_status_created` | `(customer_id, status, created_at)` | Lọc lịch sử đơn theo khách hàng/trạng thái và Two-Step Pagination bước 1 |
+| MySQL 8.0 | `orders` | `uk_orders_customer_idempotency` | `(customer_id, idempotency_key)` (`UNIQUE`) | Chốt chặn cuối ở DB chống trùng đơn khi Redis mất khóa hoặc quá thời gian chờ khóa InnoDB |
+| MySQL 8.0 | `orders` | `idx_orders_customer_status_created` | `(customer_id, status, created_at)` | Lọc lịch sử đơn theo khách hàng (`GET /api/v1/orders/me`), trạng thái và Two-Step Pagination bước 1 |
+| MySQL 8.0 | `orders` | `idx_orders_created_at` | `(created_at, id)` | Sắp xếp mặc định `created_at DESC, id DESC` trên danh sách đơn Backoffice không cần filesort |
 | MySQL 8.0 | `order_items` | `idx_order_items_order_id` | `(order_id)` | Join `IN (:orderIds)` ở Two-Step Pagination bước 2 và `ON DELETE CASCADE` |
 | MySQL 8.0 | `order_items` | `idx_order_items_product_id` | `(product_id)` | Tra cứu đơn liên quan tới sản phẩm phục vụ thống kê/đối soát |
 | MongoDB 7.0 | `order_audit_logs` | `idx_order_audit_order_created` | `{ orderId: 1, createdAt: -1 }` | Xem timeline lịch sử đơn mới nhất tại `GET /api/v1/orders/{id}/audit-logs` |
@@ -143,7 +146,7 @@ erDiagram
 ### 3.1. Điểm Vào & Ràng Buộc Kỹ Thuật
 
 - **Endpoint:** `POST /api/v1/orders` (header bắt buộc `Idempotency-Key`: `8–64` ký tự khớp `[A-Za-z0-9._-]`).
-- **Tách biệt Transaction Boundary:** Toàn bộ bước xác thực JWT (`MGET`), `@RateLimit` (`InMemoryRateLimitStore`, 30 req/60s theo `USER_OR_IP`), kiểm tra/ghi khóa Redis `Idempotency-Key` (`SET NX EX 30s` -> `COMPLETED 24h`) chạy **hoàn toàn ngoài `@Transactional`** để giảm tối đa thời gian giữ kết nối `OrderPortalHikariPool`.
+- **Tách biệt Transaction Boundary:** Toàn bộ bước xác thực JWT (`MGET`), `@RateLimit` (`InMemoryRateLimitStore`, 30 req/60s theo `USER_OR_IP`), kiểm tra/ghi khóa Redis `Idempotency-Key` (`SET NX EX 60s` > `50s` InnoDB lock wait -> `COMPLETED 24h`) chạy **hoàn toàn ngoài `@Transactional`** để giảm tối đa thời gian giữ kết nối `OrderPortalHikariPool`.
 
 ### 3.2. Sequence Diagram (`POST /api/v1/orders`)
 
@@ -182,8 +185,8 @@ sequenceDiagram
     OrderController->>IdemService: placeOrderIdempotently(key, request, customerId, customerName)
 
     Note over IdemService,Redis: Outside @Transactional (zero HikariCP connection held)
-    IdemService->>IdemService: Validate key [A-Za-z0-9._-]{8,64} & compute canonical SHA-256 (TreeMap productId ASC)
-    IdemService->>Redis: SET portal:order:idempotency:{customerId}:{key} IN_PROGRESS NX EX 30s
+    IdemService->>IdemService: Validate key [A-Za-z0-9._-]{8,64}, canonical SHA-256 (TreeMap) & generate ownerToken UUID
+    IdemService->>Redis: SET portal:order:idempotency:{customerId}:{key} IN_PROGRESS+ownerToken NX EX 60s
 
     alt Key already exists (acquired == false)
         IdemService->>Redis: GET portal:order:idempotency:{customerId}:{key}
@@ -196,7 +199,7 @@ sequenceDiagram
         end
     end
 
-    IdemService->>OrderService: placeOrder(request, customerId, customerName)
+    IdemService->>OrderService: placeOrderWithIdempotencyKey(request, customerId, customerName, key)
     OrderService->>OrderService: mergeAndSortItems() with TreeMap (productId ASC Lock Ordering)
 
     rect rgba(59, 130, 246, 0.08)
@@ -209,19 +212,22 @@ sequenceDiagram
                 OrderService-->>IdemService: Throw BusinessException(INSUFFICIENT_STOCK / PRODUCT_NOT_AVAILABLE)
             end
         end
-        OrderService->>MySQL: INSERT orders + order_items (immutable price & name snapshots)
+        OrderService->>MySQL: INSERT orders (with uk_orders_customer_idempotency) + order_items (DECIMAL(15,2) checked)
         OrderService->>OrderService: publishEvent(OrderCreatedEvent & ProductCacheInvalidationEvent)
         OrderService->>MySQL: COMMIT transaction & release HikariCP connection
     end
 
-    alt OrderService threw BusinessException (outside MySQL transaction)
-        IdemService->>Redis: releaseSafely() -> DEL portal:order:idempotency:{customerId}:{key}
+    alt OrderService threw DataIntegrityViolationException (DB unique key barrier)
+        IdemService->>Redis: releaseSafely() -> Lua CAS DEL only if IN_PROGRESS & ownerToken matches
+        IdemService->>MySQL: findWithItemsByCustomerIdAndIdempotencyKey() -> replay 201 if hash matches else 409
+    else OrderService threw BusinessException (outside MySQL transaction)
+        IdemService->>Redis: releaseSafely() -> Lua CAS DEL only if IN_PROGRESS & ownerToken matches
         IdemService-->>Client: 409 INSUFFICIENT_STOCK / PRODUCT_NOT_AVAILABLE (safe to retry with same key)
     else Transaction committed
         rect rgba(16, 185, 129, 0.08)
             Note over AfterCommit,MongoDB: TransactionPhase.AFTER_COMMIT (outside HikariCP connection)
             OrderService-->>AfterCommit: TransactionSynchronizationManager triggers @TransactionalEventListener
-            AfterCommit->>Redis: ProductCacheInvalidationListener -> DEL portal:cache:product:{id} & portal:cache:product:null:{id}
+            AfterCommit->>Redis: ProductCacheInvalidationListener -> Lua DEL data/null keys & INCR portal:cache:product:ver:{id}
             AfterCommit->>AfterCommit: OrderLifecycleEventListener -> PortalBusinessMetrics.recordOrderPlaced()
             AfterCommit->>AsyncPool: OrderPostProcessDispatcher -> execute(AsyncConfig.wrapWithMdc(auditTask))
             AfterCommit->>AsyncPool: OrderPostProcessDispatcher -> execute(AsyncConfig.wrapWithMdc(notificationTask))
@@ -268,7 +274,7 @@ sequenceDiagram
         alt Invalid credentials or LOCKED
             AuthSvc-->>Client: 401 INVALID_CREDENTIALS or 403 ACCOUNT_DISABLED
         else Authenticated
-            AuthSvc->>AuthSvc: Generate Access JWT (15m, typ=ACCESS, jti) + Refresh JWT (7d, typ=REFRESH, pre-generated UUID)
+            AuthSvc->>AuthSvc: Generate Access JWT (15m, typ=ACCESS, fn=fullName, jti) + Refresh JWT (7d, typ=REFRESH, pre-generated UUID)
             AuthSvc->>Redis: SET portal:auth:refresh:{userId}:{tokenId} ACTIVE EX 7d
             AuthSvc-->>Client: 200 OK (accessToken, refreshToken, profile)
         end
@@ -353,7 +359,7 @@ sequenceDiagram
         Browser->>Chain3: POST /admin/login (username, password, _csrf)
         Chain3->>MySQL: CustomUserDetailsService + BCrypt verify
         Chain3-->>Browser: 302 Redirect /admin/dashboard (Set-Cookie JSESSIONID HttpOnly)
-        Browser->>Chain3: GET /admin/products or /admin/orders (JSESSIONID)
+        Browser->>Chain3: GET /admin/products or /admin/orders (JSESSIONID -> AdminSessionRevocationFilter checks revoked-before)
         Chain3-->>Browser: SSR HTML (th:text escaped, CSP header, CSRF meta tags)
     end
 
@@ -440,7 +446,7 @@ stateDiagram-v2
 | :--- | :--- | :---: |
 | **Overselling (tồn kho âm dưới tải cao)** | `ProductRepository#deductStockAtomically` kiểm tra điều kiện `status = 'ACTIVE' AND stock >= :quantity` và cập nhật `status` trước `stock` (trái-sang-phải MySQL) trong 1 câu `UPDATE` atomic; ngoài ra hỗ trợ `PESSIMISTIC_LOCK` và `OPTIMISTIC_LOCK` (`@Version`). | `DD-ERD-01`, `DD-SEQ-01` |
 | **InnoDB Deadlock khi 2 đơn trùng sản phẩm ngược thứ tự** | Gom và sắp xếp `productId` tăng dần bằng `TreeMap` (Lock Ordering) ở cả luồng trừ kho đặt đơn (`mergeAndSortItems`) lẫn hoàn kho hủy đơn (`cancelOrder`), triệt tiêu điều kiện Circular Wait. | `DD-SEQ-01`, `DD-STM-01` |
-| **Double-Click / Retry Storm tạo đơn trùng hoặc lệch payload** | `OrderIdempotencyService` cô lập key theo `{customerId}:{key}`, tính `SHA-256` canonical, khóa `SET NX EX 30s` (`IN_PROGRESS`) ngoài `@Transactional`; ưu tiên trả `409` nếu lệch `requestHash`, giải phóng khóa khi rollback, lưu `COMPLETED` 24h sau commit. | `DD-SEQ-01` |
+| **Double-Click / Retry Storm tạo đơn trùng hoặc lệch payload** | `OrderIdempotencyService` cô lập key theo `{customerId}:{key}`, tính `SHA-256` canonical, khóa `SET NX EX 60s` (`IN_PROGRESS` + `ownerToken`) ngoài `@Transactional` với Lua CAS `releaseIfOwner`, chốt cuối bằng `UNIQUE KEY uk_orders_customer_idempotency` trên MySQL phục hồi replay khi Redis mất khóa. | `DD-SEQ-01`, `DD-ERD-01` |
 | **Double Refund hoặc IDOR khi hủy đơn đồng thời** | `OrderServiceImpl#cancelOrder` khóa độc quyền `orders.id` bằng `SELECT ... FOR UPDATE`, xác thực `privilegedActor || order.customerId == actorUserId` phía server, chặn hủy qua `PATCH /status` và chỉ cho hủy từ `PENDING`/`CONFIRMED`/`PAID`. | `DD-STM-01` |
 | **Stale Redis Cache & Audit Log ma khi MySQL Rollback** | `ProductCacheInvalidationListener` và `OrderLifecycleEventListener` gắn `@TransactionalEventListener(phase = AFTER_COMMIT)` — chỉ chạy xóa cache `DEL`, tăng Micrometer Counter và đẩy task MongoDB vào `orderAsyncExecutor` sau khi MySQL commit thành công. | `DD-SEQ-01` |
 | **Lọt token đã thu hồi hoặc bị khóa khi Redis gặp sự cố** | `JwtAuthenticationFilter` kiểm tra đồng thời `blacklist:{jti}` và `revoked-before:{userId}` bằng 1 lệnh `MGET`; nếu Redis ném `DataAccessException` hoặc timestamp bị hỏng thì áp dụng **Fail-Closed** (`clearContext()` -> `401`), đồng thời `refresh` dùng atomic `DEL` chống replay. | `DD-SEQ-02A` |

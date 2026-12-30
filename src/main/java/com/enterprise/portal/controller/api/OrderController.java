@@ -90,12 +90,49 @@ public class OrderController {
         return ApiResponse.ok(orderQueryService.searchOrders(request));
     }
 
+    @GetMapping("/me")
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'STAFF', 'ADMIN')")
+    @RateLimit(maxRequests = 60, windowSeconds = 60, key = "orders.myList", keyBy = RateLimit.KeyStrategy.USER_OR_IP)
+    @LogExecutionTime(warnThresholdMs = 300, operation = "orders.myList")
+    @Operation(summary = "List authenticated user's own orders", description = "Always scopes customerId from the authenticated principal on the server to prevent IDOR.")
+    public ApiResponse<PageResponse<OrderResponse>> searchMyOrders(
+            @Valid @ModelAttribute OrderSearchRequest request,
+            @AuthenticationPrincipal PortalUserDetails principal) {
+        if (principal == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        // Luôn ép customerId theo principal từ JWT phía server, bỏ qua customerId client gửi trong query string (chống IDOR)
+        OrderSearchRequest scopedRequest = request == null
+                ? new OrderSearchRequest(principal.getUserId(), null, null, null, null, null, null, null)
+                : new OrderSearchRequest(
+                        principal.getUserId(),
+                        request.status(),
+                        request.fromDate(),
+                        request.toDate(),
+                        request.page(),
+                        request.size(),
+                        request.sortBy(),
+                        request.sortDir());
+        return ApiResponse.ok(orderQueryService.searchOrders(scopedRequest));
+    }
+
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'STAFF')")
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'STAFF', 'ADMIN')")
     @LogExecutionTime(warnThresholdMs = 200, operation = "orders.detail")
-    @Operation(summary = "Get order detail by ID")
-    public ApiResponse<OrderResponse> getOrder(@PathVariable Long id) {
-        return ApiResponse.ok(orderQueryService.getById(id));
+    @Operation(summary = "Get order detail by ID", description = "Accessible to ADMIN/STAFF or the owning CUSTOMER (server-side anti-IDOR check).")
+    public ApiResponse<OrderResponse> getOrder(
+            @PathVariable Long id,
+            @AuthenticationPrincipal PortalUserDetails principal) {
+        if (principal == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        OrderResponse order = orderQueryService.getById(id);
+        boolean privilegedActor = principal.getRoleCodes().contains(Role.ROLE_ADMIN)
+                || principal.getRoleCodes().contains(Role.ROLE_STAFF);
+        if (!privilegedActor && !principal.getUserId().equals(order.customerId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "You are not allowed to view this order");
+        }
+        return ApiResponse.ok(order);
     }
 
     @GetMapping("/code/{orderCode}")
