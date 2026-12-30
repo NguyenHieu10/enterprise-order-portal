@@ -1,5 +1,5 @@
--- V3: Seed demo accounts (all RBAC roles & LOCKED status) and baseline catalog products
--- Dữ liệu mẫu chỉ phục vụ môi trường local/demo; khi triển khai Production phải đổi mật khẩu hoặc tách riêng migration seed.
+-- R__seed_demo_users_and_products: Repeatable local-only seed (only executed when SPRING_PROFILES_ACTIVE=dev)
+-- Tuyệt đối không đặt trong db/migration/ để tránh tự tạo tài khoản demo có mật khẩu công khai trên Staging/Production.
 
 INSERT IGNORE INTO users (username, password_hash, full_name, status) VALUES
 ('admin', '$2a$10$KpSiXVcd3d..vSYOgvJLR.A19Ah7dQmS1OZxTPUkPVhWniHWhE9FK', 'Portal Administrator', 'ACTIVE'),

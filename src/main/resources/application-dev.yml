@@ -1,0 +1,37 @@
+# Local development profile — chỉ kích hoạt tường minh bằng SPRING_PROFILES_ACTIVE=dev
+# Lưu ý bảo mật: tuyệt đối KHÔNG đặt fallback JWT_SECRET trong file này; vẫn bắt buộc cung cấp qua biến môi trường hoặc .env.
+
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://127.0.0.1:3306/order_portal_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Ho_Chi_Minh&rewriteBatchedStatements=true}
+    username: ${SPRING_DATASOURCE_USERNAME:root}
+    password: ${SPRING_DATASOURCE_PASSWORD:rootpassword}
+
+  flyway:
+    # Bổ sung thư mục local-seed chứa Repeatable Migration nạp tài khoản & sản phẩm demo chỉ dành cho môi trường dev
+    locations: classpath:db/migration,classpath:db/local-seed
+
+  jpa:
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+
+  mongodb:
+    uri: ${SPRING_MONGODB_URI:mongodb://admin:adminpassword@127.0.0.1:27017/order_portal_logs?authSource=admin}
+
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:127.0.0.1}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+
+logging:
+  level:
+    com.enterprise.portal: DEBUG
+    org.hibernate.SQL: DEBUG
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true

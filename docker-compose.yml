@@ -75,6 +75,7 @@ services:
     ports:
       - "${APP_PORT:-8080}:8080"
     environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
       TZ: ${TZ:-Asia/Ho_Chi_Minh}
       # 12-Factor override trỏ hostname nội bộ Docker network, giữ nguyên 127.0.0.1 trong application.yml local
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql-db:3306/${MYSQL_DATABASE:-order_portal_db}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=${TZ:-Asia/Ho_Chi_Minh}&rewriteBatchedStatements=true
@@ -87,7 +88,8 @@ services:
       LOGGING_LEVEL_ORG_HIBERNATE_SQL: WARN
       LOGGING_LEVEL_COM_ENTERPRISE_PORTAL: ${APP_LOG_LEVEL:-INFO}
       SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: 30s
-      JWT_SECRET: ${JWT_SECRET:-cG9ydGFsLWRldi1qd3Qtc2VjcmV0LWtleS1mb3ItaHMyNTYtMjAyNi1jaGFuZ2UtaW4tcHJvZHVjdGlvbg==}
+      # Fail-Closed: không đặt fallback secret trong docker-compose.yml; bắt buộc truyền JWT_SECRET qua .env hoặc shell
+      JWT_SECRET: ${JWT_SECRET:-}
       JWT_ACCESS_EXPIRATION_MS: ${JWT_ACCESS_EXPIRATION_MS:-900000}
       JWT_REFRESH_EXPIRATION_MS: ${JWT_REFRESH_EXPIRATION_MS:-604800000}
       JWT_ISSUER: ${JWT_ISSUER:-enterprise-order-portal}

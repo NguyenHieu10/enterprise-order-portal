@@ -6,11 +6,11 @@ spring:
   application:
     name: enterprise-order-portal
 
-  # 1. Cấu hình MySQL 8.0 (Khớp với container portal-mysql)
+  # 1. Cấu hình MySQL 8.0 (Fail-Closed: bắt buộc truyền từ biến môi trường hoặc profile dev)
   datasource:
-    url: jdbc:mysql://127.0.0.1:3306/order_portal_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Ho_Chi_Minh&rewriteBatchedStatements=true
-    username: root
-    password: rootpassword
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
       pool-name: OrderPortalHikariPool
@@ -28,7 +28,7 @@ spring:
         prepStmtCacheSqlLimit: 2048
         useServerPrepStmts: true
 
-  # 2. Cấu hình Flyway Migration (Single Source of Truth cho MySQL Schema)
+  # 2. Cấu hình Flyway Migration (mặc định chỉ chạy schema chuẩn, không nạp dữ liệu seed demo)
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -39,10 +39,10 @@ spring:
     hibernate:
       ddl-auto: validate
     open-in-view: false
-    show-sql: true
+    show-sql: false
     properties:
       hibernate:
-        format_sql: true
+        format_sql: false
         jdbc:
           batch_size: 50
           time_zone: Asia/Ho_Chi_Minh
@@ -52,31 +52,31 @@ spring:
 
   # 4. Cấu hình MongoDB 7.0 (Spring Boot 4.x dùng spring.mongodb.uri)
   mongodb:
-    uri: mongodb://admin:adminpassword@127.0.0.1:27017/order_portal_logs?authSource=admin
+    uri: ${SPRING_MONGODB_URI}
 
   data:
     mongodb:
       auto-index-creation: true
 
-    # 5. Cấu hình Redis 7.2 (Khớp với container portal-redis)
+    # 5. Cấu hình Redis 7.2
     redis:
-      host: 127.0.0.1
-      port: 6379
+      host: ${SPRING_DATA_REDIS_HOST}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
       timeout: 3000ms
 
 app:
   security:
     jwt:
-      # Secret Base64 >= 256-bit cho HS256; trên Production bắt buộc inject qua biến môi trường JWT_SECRET
-      secret: ${JWT_SECRET:cG9ydGFsLWRldi1qd3Qtc2VjcmV0LWtleS1mb3ItaHMyNTYtMjAyNi1jaGFuZ2UtaW4tcHJvZHVjdGlvbg==}
+      # Fail-Closed: không đặt fallback trong repo công khai; ứng dụng tự dừng khi khởi động nếu thiếu hoặc yếu (< 256-bit)
+      secret: ${JWT_SECRET}
       access-token-expiration-ms: ${JWT_ACCESS_EXPIRATION_MS:900000}
       refresh-token-expiration-ms: ${JWT_REFRESH_EXPIRATION_MS:604800000}
       issuer: ${JWT_ISSUER:enterprise-order-portal}
 
 logging:
   level:
-    com.enterprise.portal: DEBUG
-    org.hibernate.SQL: DEBUG
+    com.enterprise.portal: ${APP_LOG_LEVEL:INFO}
+    org.hibernate.SQL: WARN
 
 management:
   endpoints:
@@ -110,9 +110,12 @@ info:
     description: Polyglot Enterprise Order, Inventory, and Backoffice Portal (MySQL 8.0, MongoDB 7.0, Redis 7.2)
 
 springdoc:
+  api-docs:
+    enabled: false
   paths-to-match: /api/v1/**
   default-produces-media-type: application/json
   swagger-ui:
+    enabled: false
     persist-authorization: true
     tags-sorter: alpha
     operations-sorter: method
