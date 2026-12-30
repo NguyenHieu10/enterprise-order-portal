@@ -1,0 +1,24 @@
+# Exclude Git history, build output, docs, IDE files, logs, heap dumps, and secrets from Docker build context
+.git
+.gitignore
+target/
+docs/
+docker/
+.idea/
+.vscode/
+.antigravity/
+.settings/
+.classpath
+.project
+*.iml
+*.log
+*.hprof
+.DS_Store
+Thumbs.db
+.env
+.env.*
+application-local.yml
+Dockerfile
+docker-compose*.yml
+README.md
+mvnw.cmd

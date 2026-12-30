@@ -4,9 +4,9 @@ services:
     container_name: portal-mysql
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: rootpassword
-      MYSQL_DATABASE: order_portal_db
-      TZ: Asia/Ho_Chi_Minh
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpassword}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-order_portal_db}
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
     ports:
       - "3306:3306"
     command:
@@ -20,7 +20,7 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-prootpassword"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-rootpassword}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -30,9 +30,9 @@ services:
     container_name: portal-mongo
     restart: unless-stopped
     environment:
-      MONGO_INITDB_ROOT_USERNAME: admin
-      MONGO_INITDB_ROOT_PASSWORD: adminpassword
-      MONGO_INITDB_DATABASE: order_portal_logs
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:-admin}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:-adminpassword}
+      MONGO_INITDB_DATABASE: ${MONGO_INITDB_DATABASE:-order_portal_logs}
     ports:
       - "27017:27017"
     volumes:
@@ -56,6 +56,51 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
+      retries: 5
+
+  portal-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: enterprise-order-portal:local
+    container_name: portal-app
+    restart: unless-stopped
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+      mongo-db:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    environment:
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+      # 12-Factor override trỏ hostname nội bộ Docker network, giữ nguyên 127.0.0.1 trong application.yml local
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql-db:3306/${MYSQL_DATABASE:-order_portal_db}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=${TZ:-Asia/Ho_Chi_Minh}&rewriteBatchedStatements=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpassword}
+      SPRING_MONGODB_URI: mongodb://${MONGO_INITDB_ROOT_USERNAME:-admin}:${MONGO_INITDB_ROOT_PASSWORD:-adminpassword}@mongo-db:27017/${MONGO_INITDB_DATABASE:-order_portal_logs}?authSource=admin
+      SPRING_DATA_REDIS_HOST: redis-cache
+      SPRING_DATA_REDIS_PORT: 6379
+      SPRING_JPA_SHOW_SQL: "false"
+      LOGGING_LEVEL_ORG_HIBERNATE_SQL: WARN
+      LOGGING_LEVEL_COM_ENTERPRISE_PORTAL: ${APP_LOG_LEVEL:-INFO}
+      SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: 30s
+      JWT_SECRET: ${JWT_SECRET:-cG9ydGFsLWRldi1qd3Qtc2VjcmV0LWtleS1mb3ItaHMyNTYtMjAyNi1jaGFuZ2UtaW4tcHJvZHVjdGlvbg==}
+      JWT_ACCESS_EXPIRATION_MS: ${JWT_ACCESS_EXPIRATION_MS:-900000}
+      JWT_REFRESH_EXPIRATION_MS: ${JWT_REFRESH_EXPIRATION_MS:-604800000}
+      JWT_ISSUER: ${JWT_ISSUER:-enterprise-order-portal}
+    # Giới hạn RAM cgroup để -XX:MaxRAMPercentage=75.0 tính Heap chính xác và dừng êm lâu hơn timeout 30s của Spring
+    mem_limit: 768m
+    stop_grace_period: 35s
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/actuator/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 45s
       retries: 5
 
 volumes:
